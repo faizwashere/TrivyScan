@@ -359,7 +359,7 @@ async def test_scan_modal_checklist_and_yazi_directory_picker(tmp_path: Path) ->
 
             # Verify live scan time estimate is available
             est = modal.current_estimate()
-            assert est is not None and est.max_seconds > est.min_seconds >= 1
+            assert est is not None and est.range_label == "unknown"
 
             # Focus cancel button -> Right to Start -> Enter confirms selection
             modal.query_one("#btn-cancel").focus()
@@ -414,3 +414,24 @@ async def test_compact_folder_picker(tmp_path: Path) -> None:
             assert picker.selected_dir == tmp_path.resolve() / "beta"
             await pilot.press("escape")
             assert app.screen is not modal
+
+
+async def test_error_overview_does_not_show_zero_findings() -> None:
+    from dataclasses import replace
+    from trivyscan.models import ScanStatus
+
+    with Storage(":memory:") as storage:
+        load_demo_dataset(storage)
+        sample = storage.get_scan("demo-before")
+        assert sample is not None
+        failed = replace(
+            sample, id="err-example", status=ScanStatus.ERROR, is_synthetic=False,
+            source="scan", finding_count=0, unique_vuln_count=0, error_detail="Report too large",
+        )
+        storage.save_scan(failed, (), b"{}")
+        app = TrivyScanApp(storage, baseline_id=failed.id,
+                           trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING))
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            assert "Unique CVEs: N/A" in str(app.query_one("#overview-left").render())
+            assert "Compare: unavailable" in str(app.query_one("#overview-right").render())

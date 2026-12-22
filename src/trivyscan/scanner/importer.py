@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,11 +19,34 @@ from trivyscan.models import (
 )
 from trivyscan.sanitize import sanitize_text, sanitize_url
 
-MAX_REPORT_BYTES = 50 * 1024 * 1024  # 50 MiB defensive limit
+MIB = 1024 * 1024
+MAX_REPORT_BYTES = 50 * MIB
+MAX_LOCAL_OUTPUT_BYTES = 256 * MIB
 
 
 class ImportErrorDetail(ValueError):
     """Raised when a Trivy report fails validation (fail closed)."""
+
+
+def _check_size(size: int, limit: int) -> None:
+    if size > limit:
+        raise ImportErrorDetail(
+            f"Report too large: {size:,} bytes (max {limit // MIB} MiB)."
+        )
+
+
+def read_report_bytes(path: Path, *, limit: int = MAX_REPORT_BYTES) -> bytes:
+    """Check the open file before allocating, and bound the read if it grows."""
+    try:
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            _check_size(size, limit)
+            raw = stream.read(size + 1)
+    except OSError as exc:
+        raise ImportErrorDetail("Could not read report file.") from exc
+    if len(raw) != size:
+        raise ImportErrorDetail("Report size changed while reading.")
+    return raw
 
 
 @dataclass(frozen=True)
@@ -95,14 +119,13 @@ def import_trivy_bytes(
     Fails closed on oversized input, invalid JSON, or unexpected schema structure.
     Never treats unparsable or malformed reports as clean (0 findings).
     """
-    if len(raw_content) > MAX_REPORT_BYTES:
-        raise ImportErrorDetail(f"Report exceeds maximum allowed size ({MAX_REPORT_BYTES} bytes).")
+    _check_size(len(raw_content), MAX_LOCAL_OUTPUT_BYTES if source == "scan" else MAX_REPORT_BYTES)
     if not raw_content.strip():
         raise ImportErrorDetail("Report file is empty.")
 
     try:
         payload: Any = json.loads(raw_content.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
         raise ImportErrorDetail(f"Invalid UTF-8 JSON report: {exc}") from exc
 
     if not isinstance(payload, dict):
@@ -273,10 +296,7 @@ def import_trivy_file(
     file_path = Path(path)
     if not file_path.is_file():
         raise ImportErrorDetail(f"Report file not found: {sanitize_text(file_path.name)}")
-    size = file_path.stat().st_size
-    if size > MAX_REPORT_BYTES:
-        raise ImportErrorDetail(f"Report exceeds maximum allowed size ({MAX_REPORT_BYTES} bytes).")
-    raw = file_path.read_bytes()
+    raw = read_report_bytes(file_path)
     return import_trivy_bytes(
         raw,
         scan_id=scan_id,

@@ -165,3 +165,27 @@ def test_export_comparison_json_and_csv(tmp_path: Path) -> None:
     c = export_comparison_csv(comp, tmp_path / "comp.csv")
     assert json.loads(j.read_text(encoding="utf-8"))["before_id"] == "demo-before"
     assert "CANDIDATE_RESOLVED" in c.read_text(encoding="utf-8")
+
+
+def test_large_local_json_and_import_boundary(tmp_path: Path) -> None:
+    from trivyscan.scanner import import_trivy_file
+    from trivyscan.scanner.importer import MAX_LOCAL_OUTPUT_BYTES, MAX_REPORT_BYTES, read_report_bytes
+
+    path = tmp_path / "large.json"
+    with path.open("wb") as stream:
+        stream.write((FIXTURES / "before.synthetic.json").read_bytes())
+        for _ in range(51):
+            stream.write(b" " * (1024 * 1024))
+    with pytest.raises(ImportErrorDetail, match="50 MiB"):
+        import_trivy_file(path)
+    raw = read_report_bytes(path, limit=MAX_LOCAL_OUTPUT_BYTES)
+    result = import_trivy_bytes(raw, source="scan")
+    assert len(raw) > MAX_REPORT_BYTES
+    assert result.raw_content == raw
+    assert result.run.finding_count == 2
+    with pytest.raises(ImportErrorDetail, match="50 MiB"):
+        import_trivy_bytes(raw)
+    path.write_bytes(b"1234")
+    assert read_report_bytes(path, limit=4) == b"1234"
+    with pytest.raises(ImportErrorDetail, match="too large"):
+        read_report_bytes(path, limit=3)

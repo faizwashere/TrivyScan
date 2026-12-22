@@ -1,3 +1,13 @@
+trivyscan (0.1.1-1) noble; urgency=medium
+
+  * Check output size before reading. Accept local JSON output up to
+    256 MiB and retain the 50 MiB limit for manual imports.
+  * Show unavailable counts for failed reports.
+  * Use matching run history for estimates and refresh the CLI timer
+    independently of log output.
+
+ -- faizwashere <16235007+faizwashere@users.noreply.github.com>  Tue, 22 Dec 2026 15:17:00 +0800
+
 trivyscan (0.1.0-2) noble; urgency=medium
 
   * Ship isolated Python dependencies for Ubuntu 24.04.

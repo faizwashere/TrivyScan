@@ -734,7 +734,7 @@ class ScanModal(ModalScreen[ScanModalSelection | None]):
         opts = self.query_one("#scan-options-list", ScanOptionsChecklist)
         scope_tag = f"ALL — Entire System ({sel.target_path})" if opts.values.get("scan_all", True) else sel.target_path
         pkgs_str = ",".join(sel.pkg_types)
-        est_str = est.range_label if est else "~5s–20s"
+        est_str = est.range_label if est else "unknown"
         basis_str = f" ({truncate(est.basis, 20)})" if est and self.app.size.width >= 110 else ""
 
         t = Text()

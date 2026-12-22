@@ -383,6 +383,20 @@ def test_local_scan_fails_closed_on_nonzero_timeout_and_malformed_json(tmp_path:
     assert exc_corrupt.value.failed_run is not None
     assert exc_corrupt.value.failed_run.status == ScanStatus.ERROR
 
+    def oversized_runner(args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+        from trivyscan.scanner.importer import MAX_LOCAL_OUTPUT_BYTES
+
+        with Path(args[args.index("--output") + 1]).open("wb") as stream:
+            stream.truncate(MAX_LOCAL_OUTPUT_BYTES + 1)
+        return subprocess.CompletedProcess(args, returncode=0, stdout="", stderr="")
+
+    with pytest.raises(ScanExecutionError, match="256 MiB") as oversized:
+        execute_local_scan(req, runner_fn=oversized_runner)
+    assert oversized.value.failed_run is not None
+    assert oversized.value.failed_run.status == ScanStatus.ERROR
+    assert "268,435,457 bytes" in oversized.value.failed_run.error_detail
+
+
 
 def test_local_scan_marks_permission_denied_as_partial(tmp_path: Path) -> None:
     req = LocalScanRequest(

@@ -84,6 +84,6 @@ def build(wheels: Path, revision: int) -> Path:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wheels", type=Path)
-    parser.add_argument("--revision", type=int, default=2)
+    parser.add_argument("--revision", type=int, default=1)
     args = parser.parse_args()
     print(build(args.wheels, args.revision))

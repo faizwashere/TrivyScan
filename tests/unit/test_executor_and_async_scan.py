@@ -418,17 +418,11 @@ async def test_tui_live_scan_loading_screen_and_ingest(tmp_path: Path) -> None:
 
 
 def test_scan_time_estimator_history_db_cache_and_adaptive_remaining(tmp_path: Path) -> None:
-    # 1. Cold DB cache adds initial DB download allowance
-    cold = estimate_scan_duration(
-        tmp_path, mode="filesystem", pkg_types=("os",), db_cached_override=False
-    )
-    warm = estimate_scan_duration(
-        tmp_path, mode="filesystem", pkg_types=("os",), db_cached_override=True
-    )
-    assert cold.min_seconds > warm.min_seconds
-    assert "initial Trivy DB download" in cold.basis
+    from dataclasses import replace
 
-    # 2. Historical scan run calibrates estimate tightly around observed duration (20s)
+    first = estimate_scan_duration("/", db_cached_override=True)
+    assert first.range_label == first.format_remaining(200) == "unknown"
+
     past = ScanRun(
         id="scan-hist1",
         host_local_id="local",
@@ -453,7 +447,28 @@ def test_scan_time_estimator_history_db_cache_and_adaptive_remaining(tmp_path: P
     assert "prior scan" in hist_est.basis
     assert 12 <= hist_est.min_seconds <= 20 < hist_est.max_seconds
 
-    # 3. Adaptive remaining time never freezes at 0s even past max_seconds
+    assert estimate_scan_duration(tmp_path, mode="filesystem", past_runs=[past],
+                                  db_cached_override=False).range_label == "unknown"
+    for changes in ({"pkg_types": ("os",)}, {"skip_dirs": ("/mnt",)}, {"offline_db": True}):
+        unmatched = estimate_scan_duration(
+            tmp_path, mode="filesystem", past_runs=[past], db_cached_override=True, **changes
+        )
+        assert unmatched.range_label == "unknown"
+
+    history = [
+        replace(past, status=ScanStatus.ERROR),
+        replace(past, is_synthetic=True),
+        replace(past, source="import"),
+        replace(past, finished_at="invalid"),
+        past,
+        replace(past, finished_at="2026-12-22T12:03:00Z"),
+        replace(past, finished_at="2026-12-22T12:02:00Z"),
+    ]
+    recent = estimate_scan_duration(tmp_path, mode="filesystem", past_runs=history, db_cached_override=True)
+    assert "median of 3" in recent.basis
+    assert recent.max_seconds >= 180
+    assert recent.format_remaining(60) != "unknown (estimate exceeded)"
+
     assert "~" in hist_est.format_remaining(3.0)
     assert "up to ~" in hist_est.format_remaining(float(hist_est.min_seconds))
     overtime = hist_est.format_remaining(hist_est.max_seconds + 15)

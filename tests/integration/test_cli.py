@@ -23,3 +23,37 @@ def test_report(tmp_path: Path, fmt: str, comparison: bool, expected: int) -> No
         assert output.read_text(encoding="utf-8").strip()
     else:
         assert not output.exists()
+
+
+def test_cli_timer_refreshes_without_new_log_lines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from trivyscan import cli
+    from trivyscan.scanner import LocalScanRequest, ScanExecutionError
+
+    request = LocalScanRequest("rootfs", "/", "/mock/trivy", "0.77.0")
+    monkeypatch.setattr(cli, "prepare_local_scan", lambda *args, **kwargs: request)
+    clock = iter([100.0, 101.0, 160.0])
+    monkeypatch.setattr(cli, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    labels = []
+
+    class TestLive:
+        def __init__(self, *, get_renderable, **kwargs):
+            self.render_timer = get_renderable
+
+        def __enter__(self):
+            labels.extend(self.render_timer().plain for _ in range(2))
+
+        def __exit__(self, *args):
+            return False
+
+    async def mock_result(*args, **kwargs):
+        raise ScanExecutionError("Synthetic failure")
+
+    monkeypatch.setattr(cli, "Live", TestLive)
+    monkeypatch.setattr(cli, "execute_local_scan_async", mock_result)
+    db = tmp_path / "unused.db"
+    result = CliRunner().invoke(app, ["scan", "--confirm-scope", "--db", str(db)])
+    assert result.exit_code == 4, result.exception
+    assert labels[0].startswith("Elapsed 1s | Est. left: unknown")
+    assert labels[1].startswith("Elapsed 60s | Est. left: unknown")
+    assert not db.exists()

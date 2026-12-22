@@ -10,7 +10,7 @@ Independent, terminal-native CLI/TUI wrapper over an existing upstream Trivy ins
 
 ## Install on Ubuntu 24.04 LTS
 
-The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/apt) publishes **trivyscan 0.1.0-2** for Ubuntu 24.04 (Noble). Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
+The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/apt) publishes **trivyscan 0.1.1-1** for Ubuntu 24.04 (Noble). Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
 
 The package includes private Python libraries under `/usr/lib/trivyscan`. It leaves system Python libraries and existing Trivy installations alone. If you used the earlier pipx instructions, run `pipx uninstall trivyscan` first so the old command does not shadow `/usr/bin/trivyscan`.
 
@@ -23,7 +23,7 @@ sudo apt update
 sudo apt install ca-certificates curl
 ```
 
-The following commands download the public key, check its SHA-256 digest, and limit that key to this APT source. They run no downloaded installer. The signing key fingerprint is `BA51 DEBF B889 6EED 30DC D536 5E3F C324 608D CC66`.
+The publisher signs the repository. You do not need a personal signing key or a manual signing step. The following commands download the public key, check its SHA-256 digest, and limit that key to this APT source. They run no downloaded installer. The signing key fingerprint is `BA51 DEBF B889 6EED 30DC D536 5E3F C324 608D CC66`.
 
 ```bash
 (
@@ -47,7 +47,7 @@ sudo apt install trivyscan
 trivyscan --version
 ```
 
-The CLI reports the application version (`0.1.0`). Use `apt policy trivyscan` to see the Debian revision and package source.
+The CLI reports the application version (`0.1.1`). Use `apt policy trivyscan` to see the Debian revision and package source.
 
 ## First run
 
@@ -73,7 +73,9 @@ Demo and import work without Trivy. Run `trivyscan setup` for read-only dependen
 
 Use **/** to filter folders or paste a full path. Press **Enter** to open a folder, **←** to go up, **Space** to select and **.** to show hidden folders. Check the displayed target before starting. Cancel has focus by default.
 
-The progress view shows elapsed time and an estimated range. If the estimate expires, the remaining time becomes unknown. The estimate is approximate and does not measure completion.
+The timer shows elapsed time immediately. The estimate uses up to five recent local runs with the same target and options. It shows `unknown` when no matching history exists, a database download is expected, or the estimate has expired. Failed runs do not count toward the estimate.
+
+TrivyScan accepts up to 256 MiB of locally generated JSON and 50 MiB for manually imported files. Larger reports fail validation without partial results. Failed reports have no valid finding count.
 
 ## CLI Commands
 - `trivyscan` — Open full-screen interactive Textual TUI (`1 Overview`, `2 Findings`, `3 Plan`, `4 Compare`, `5 History`).

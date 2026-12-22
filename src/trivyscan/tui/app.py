@@ -739,11 +739,12 @@ class TrivyScanApp(App[None]):
                 self.query_one("#metric-fixability", Static).update(
                     Text.assemble(("FIXABILITY\n", "#9aa7b8"), (fix_label, "#d8dee9"))
                 )
+            unique = "N/A" if baseline.status == ScanStatus.ERROR else _fmt_num(baseline.unique_vuln_count)
             left_lines = [
                 "LAST SCAN",
                 f"ID: {baseline.id} ({baseline.status.value})",
                 f"Completed: {baseline.finished_at}",
-                f"Source: {baseline.source} | Unique CVEs: {_fmt_num(baseline.unique_vuln_count)}",
+                f"Source: {baseline.source} | Unique CVEs: {unique}",
             ]
             if baseline.status == ScanStatus.COMPLETE and baseline.finding_count == 0:
                 left_lines.append("Result: 0 vulnerabilities detected in scanned scope.")
@@ -757,6 +758,8 @@ class TrivyScanApp(App[None]):
             if self.current_comparison
             else ("baseline loaded" if baseline else "none")
         )
+        if baseline and baseline.status == ScanStatus.ERROR:
+            comp_state = "unavailable"
         sel_count = len(self.selected_finding_ids)
         plan_state = f"{sel_count} selected" if sel_count else "no selection"
         right_lines = [
@@ -1035,8 +1038,9 @@ class TrivyScanApp(App[None]):
             if r.id == self.after_id:
                 role_parts.append("AFTER")
             role = ",".join(role_parts) or "-"
+            count = "N/A" if r.status == ScanStatus.ERROR else _fmt_num(r.finding_count)
             if self._is_narrow():
-                table.add_row(truncate(r.id, 16), r.source, r.status.value, _fmt_num(r.finding_count), key=r.id)
+                table.add_row(truncate(r.id, 16), r.source, r.status.value, count, key=r.id)
             else:
                 table.add_row(
                     truncate(r.id, 18),
@@ -1044,7 +1048,7 @@ class TrivyScanApp(App[None]):
                     r.source,
                     truncate(r.scanner_version, 12),
                     r.status.value,
-                    _fmt_num(r.finding_count),
+                    count,
                     role,
                     key=r.id,
                 )
@@ -1212,7 +1216,7 @@ class TrivyScanApp(App[None]):
                     self.baseline_id = outcome.error.failed_run.id
                     self.demo_mode = False
                     self._load_state_from_storage()
-                self.status_message = f"Scan failed (recorded as ERROR): {outcome.error}"
+                self.status_message = f"Scan failed: {outcome.error}"
                 self._refresh_all()
                 return
 
@@ -1595,7 +1599,9 @@ class TrivyScanApp(App[None]):
                         f"DB Metadata: {r.vulnerability_db_metadata}",
                         f"Scope: {r.normalized_scope}",
                         f"Input SHA-256: {r.input_digest[:24]}…",
-                        f"Occurrences: {r.finding_count}  |  Unique CVEs: {r.unique_vuln_count}",
+                        "Counts unavailable (report failed)"
+                        if r.status == ScanStatus.ERROR
+                        else f"Occurrences: {r.finding_count}  |  Unique CVEs: {r.unique_vuln_count}",
                         f"Notes: {sanitize_text(r.error_detail) or 'none'}",
                     ]
                 )

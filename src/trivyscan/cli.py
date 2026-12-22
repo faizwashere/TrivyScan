@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 from typing import Optional
 
 import typer
 from rich.console import Console
-from rich.markup import escape
+from rich.live import Live
+from rich.text import Text
 from rich.table import Table
 
 from trivyscan import __version__
@@ -19,6 +21,7 @@ from trivyscan.export import export_comparison_csv, export_comparison_json, expo
 from trivyscan.inventory import InventoryAdapter
 from trivyscan.models import Eligibility, ScanStatus, Severity, TrivyStatusKind
 from trivyscan.planner import build_plan, enrich_findings_with_inventory, validate_plan_for_approval
+from trivyscan.sanitize import sanitize_text
 from trivyscan.scanner import (
     ImportErrorDetail,
     ScanBlockedError,
@@ -128,12 +131,17 @@ def scan(
         console.print(f"[yellow]Scan blocked:[/yellow] {exc}")
         raise typer.Exit(3)
 
+    past_runs = []
+    if (db or default_db_path()).is_file():
+        with _open_storage(db) as storage:
+            past_runs = storage.list_scans()
     est = estimate_scan_duration(
         req.target_path,
         mode=req.mode,
         pkg_types=req.pkg_types,
         skip_dirs=req.skip_dirs,
         offline_db=req.offline_db,
+        past_runs=past_runs,
     )
     console.print("[bold]Read-Only Local Scan Scope Disclosure[/bold]")
     console.print(f"  Scanner:  Trivy {req.scanner_version} ({req.executable_path})")
@@ -149,20 +157,22 @@ def scan(
             console.print("Scan cancelled.")
             raise typer.Exit(3)
 
-    import time as _time
+    started = time.monotonic()
+    activity = "Starting…"
 
-    t_start = _time.monotonic()
+    def _on_prog(phase: str, line: str) -> None:
+        nonlocal activity
+        activity = sanitize_text(f"{phase} {line}", max_length=120)
+
+    def _render_progress() -> Text:
+        elapsed = int(time.monotonic() - started)
+        return Text(
+            f"Elapsed {elapsed}s | Est. left: {est.format_remaining(elapsed)} | {activity}",
+            no_wrap=True, overflow="ellipsis",
+        )
+
     try:
-        with console.status(
-            f"[bold cyan]Starting local Trivy scan (Est. {est.range_label})…[/bold cyan]"
-        ) as status_ui:
-            def _on_prog(phase: str, line: str) -> None:
-                el = _time.monotonic() - t_start
-                rem = est.format_remaining(el)
-                status_ui.update(
-                    f"[bold cyan]{escape(phase)}[/bold cyan] [dim](elapsed {int(el)}s, est. left {rem})[/dim] {escape(line[:56])}"
-                )
-
+        with Live(console=console, get_renderable=_render_progress, refresh_per_second=2, transient=True):
             res = asyncio.run(execute_local_scan_async(req, on_progress=_on_prog))
     except ScanExecutionError as exc:
         if exc.failed_run is not None:
@@ -269,7 +279,8 @@ def history(
     table.add_column("STATUS")
     table.add_column("TOTAL", justify="right")
     for r in runs:
-        table.add_row(r.id, r.finished_at, r.source, r.status.value, f"{r.finding_count:,}")
+        count = "N/A" if r.status == ScanStatus.ERROR else f"{r.finding_count:,}"
+        table.add_row(r.id, r.finished_at, r.source, r.status.value, count)
     console.print(table)
 
 

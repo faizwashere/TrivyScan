@@ -14,7 +14,13 @@ from typing import Awaitable, Callable, Sequence
 
 from trivyscan.models import ScanRun, ScanStatus, TrivyStatus, TrivyStatusKind
 from trivyscan.sanitize import sanitize_text
-from trivyscan.scanner.importer import ImportErrorDetail, ImportResult, import_trivy_bytes
+from trivyscan.scanner.importer import (
+    MAX_LOCAL_OUTPUT_BYTES,
+    ImportErrorDetail,
+    ImportResult,
+    import_trivy_bytes,
+    read_report_bytes,
+)
 from trivyscan.setup.doctor import detect_trivy
 
 DEFAULT_SCAN_TIMEOUT_SECONDS = 600
@@ -375,10 +381,9 @@ def _finalize_scan_output(
             failed_run=_make_error_run(request, started_at, finished_at, detail),
         )
 
-    raw_bytes = out_file.read_bytes()
     try:
         imported = import_trivy_bytes(
-            raw_bytes,
+            read_report_bytes(out_file, limit=MAX_LOCAL_OUTPUT_BYTES),
             source="scan",
             report_path="",
             label=f"scan:{Path(request.target_path).name or 'rootfs'}",
@@ -387,7 +392,7 @@ def _finalize_scan_output(
             scanner_version=request.scanner_version,
         )
     except ImportErrorDetail as exc:
-        detail = f"Trivy output failed validation: {exc}"
+        detail = f"{exc} (Trivy output failed validation)"
         raise ScanExecutionError(
             detail,
             failed_run=_make_error_run(request, started_at, finished_at, detail),
