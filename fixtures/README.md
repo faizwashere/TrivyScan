@@ -1,0 +1,2 @@
+# Synthetic test fixtures
+These are intentionally small, Trivy-shaped test inputs; not actual scan reports, reliable distro metadata or actual CVEs. They lack full scan provenance. Default comparator should therefore qualify or mark unknown comparability; mock separate known-equal scope metadata in tests. Expected raw occurrence counts: before 2, after 2; one same ID, one disappearance, one newly appearing ID. No verified remediation is established without package update evidence. Never feed demo package names into a real package manager.

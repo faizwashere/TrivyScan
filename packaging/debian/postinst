@@ -1,0 +1,12 @@
+#!/bin/sh
+set -e
+
+# Maintainer script restrictions
+# - Never access the network or download vulnerability databases.
+# - Never modify APT sources, trust keys, or invoke nested apt/dpkg commands.
+# - Never run vulnerability scans or package remediation during installation.
+# - Never overwrite or alter an existing Trivy installation.
+
+#DEBHELPER#
+
+exit 0

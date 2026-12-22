@@ -1,0 +1,8 @@
+trivyscan (0.1.0-1) unstable; urgency=medium
+
+  * Initial local pre-publication Debian packaging preparation.
+  * Read-only Trivy JSON import, local scan adapter, APT dry-run planner,
+    before/after comparison engine, and Textual TUI.
+  * Offline demo/import mode retained without hard dependency on trivy.
+
+ -- faizwashere <16235007+faizwashere@users.noreply.github.com>  Tue, 22 Dec 2026 12:00:00 +0800

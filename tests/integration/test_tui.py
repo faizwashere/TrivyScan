@@ -1,0 +1,363 @@
+"""Textual TUI keyboard navigation, responsive layout, Yazi scan scope picker, and dry-run approval tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from textual.containers import VerticalScroll
+
+from trivyscan.demo import load_demo_dataset
+from trivyscan.inventory import DistroInfo, InventoryAdapter
+from trivyscan.models import Eligibility, TrivyStatus, TrivyStatusKind
+from trivyscan.scanner import import_trivy_bytes
+from trivyscan.storage import Storage
+from trivyscan.tui import TrivyScanApp
+from trivyscan.tui.app import ApprovalModal, DetailModal, ImportModal
+from trivyscan.tui.scan_modal import ScanModal, ScanModalSelection, ScanOptionsChecklist, YaziDirectoryPicker
+
+
+async def test_tui_navigation_and_keyboard_wide_and_narrow() -> None:
+    with Storage(":memory:") as storage:
+        load_demo_dataset(storage)
+        app = TrivyScanApp(
+            storage,
+            trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING, message="Trivy missing"),
+            demo_mode=True,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            assert app.current_view == "overview"
+            assert not app.query_one("#findings-detail").has_class("hidden")
+
+            # Left / Right arrows cycle cleanly across all 5 views (even when DataTable has focus)
+            await pilot.press("right")
+            await pilot.pause()
+            assert app.current_view == "findings"
+
+            await pilot.press("right")
+            await pilot.pause()
+            assert app.current_view == "plan"
+
+            await pilot.press("right")
+            await pilot.pause()
+            assert app.current_view == "compare"
+
+            await pilot.press("right")
+            await pilot.pause()
+            assert app.current_view == "history"
+
+            await pilot.press("right")
+            await pilot.pause()
+            assert app.current_view == "overview"
+
+            await pilot.press("left")
+            await pilot.pause()
+            assert app.current_view == "history"
+
+            await pilot.press("1")
+            await pilot.pause()
+            assert app.current_view == "overview"
+
+            # Missing Trivy: pressing S opens read-only DetailModal (never silent install/upgrade)
+            await pilot.press("s")
+            await pilot.pause()
+            assert isinstance(app.screen, DetailModal)
+            await pilot.press("escape")
+            await pilot.pause()
+
+            # Switch to Findings; test Tab into scrollable right-hand detail pane + search Left/Right isolation
+            await pilot.press("2")
+            await pilot.pause()
+            assert app.current_view == "findings"
+
+            await pilot.press("tab")
+            await pilot.pause()
+            assert app.focused is not None
+            assert app.focused.id == "findings-detail"
+            await pilot.press("shift+tab")
+            await pilot.pause()
+
+            # While typing in `/` search input, Left/Right moves cursor and MUST NOT switch views
+            await pilot.press("slash")
+            await pilot.pause()
+            await pilot.press("d", "e", "m", "o", "left")
+            await pilot.pause()
+            assert app.current_view == "findings"
+            await pilot.press("escape")
+            await pilot.pause()
+
+            # Open detail overlay with Enter and close with Esc
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, DetailModal)
+            await pilot.press("escape")
+            await pilot.pause()
+            assert app.current_view == "findings"
+
+            # Select a finding with Space and jump to Plan with P
+            await pilot.press("space")
+            await pilot.pause()
+            assert len(app.selected_finding_ids) == 1
+            await pilot.press("p")
+            await pilot.pause()
+            assert app.current_view == "plan"
+
+            # Open approval modal; default focus must be Cancel and approve disabled on DEMO
+            await pilot.press("a")
+            await pilot.pause()
+            assert isinstance(app.screen, ApprovalModal)
+            assert app.screen.focused is not None
+            assert app.screen.focused.id == "btn-cancel"
+            assert app.screen.query_one("#btn-approve").disabled is True
+            await pilot.press("right")
+            await pilot.pause()
+            assert app.screen.focused.id == "btn-cancel"
+            await pilot.press("escape")
+            await pilot.pause()
+
+        # Narrow 80x24 layout collapses detail pane + verifies Up/Down keyboard scrolling inside Help modal
+        narrow_app = TrivyScanApp(
+            storage,
+            trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING, message="Trivy missing"),
+            demo_mode=True,
+        )
+        async with narrow_app.run_test(size=(80, 24)) as pilot:
+            await pilot.press("2")
+            await pilot.pause()
+            assert narrow_app.query_one("#findings-detail").has_class("hidden")
+            assert narrow_app.query_one("#findings-table").has_class("narrow")
+
+            await pilot.press("?")
+            await pilot.pause()
+            assert isinstance(narrow_app.screen, DetailModal)
+            scroller = narrow_app.screen.query_one("#modal-scroll", VerticalScroll)
+            assert scroller.scroll_y == 0
+            await pilot.press("down", "down")
+            await pilot.pause()
+            assert scroller.scroll_y > 0
+            await pilot.press("home")
+            await pilot.pause()
+            assert scroller.scroll_y == 0
+            await pilot.press("escape")
+            await pilot.pause()
+
+        # Below 80x24 shows size warning banner
+        tiny_app = TrivyScanApp(storage, demo_mode=True)
+        async with tiny_app.run_test(size=(70, 20)) as pilot:
+            await pilot.pause()
+            assert str(tiny_app.query_one("#size-warning").styles.display) == "block"
+
+
+async def test_tui_modal_left_right_button_selection_and_up_down() -> None:
+    distro = DistroInfo(
+        system="Linux",
+        distro_id="ubuntu",
+        version_id="24.04",
+        codename="noble",
+        pretty_name="Ubuntu 24.04.3 LTS",
+        has_dpkg=True,
+        has_apt=True,
+        supported=True,
+    )
+
+    def mock_cmd(args: list[str] | tuple[str, ...]) -> tuple[int, str, str]:
+        if args[0] == "dpkg-query":
+            return 0, "install ok installed\tlibexpat1\t2.6.1-2build1\tamd64\texpat\n", ""
+        if args[0] == "apt-cache":
+            return (
+                0,
+                "libexpat1:\n  Installed: 2.6.1-2build1\n  Candidate: 2.6.1-2ubuntu0.2\n"
+                "  Version table:\n     2.6.1-2ubuntu0.2 500\n"
+                "        500 http://security.ubuntu.com/ubuntu noble-security/main amd64 Packages\n",
+                "",
+            )
+        return (
+            0,
+            "1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"
+            "Inst libexpat1 [2.6.1-2build1] (2.6.1-2ubuntu0.2 Ubuntu:24.04/noble-security [amd64])\n"
+            "Conf libexpat1 (2.6.1-2ubuntu0.2 Ubuntu:24.04/noble-security [amd64])\n",
+            "",
+        )
+
+    inv = InventoryAdapter(distro=distro, cmd_runner=mock_cmd)
+    report_bytes = json.dumps(
+        {
+            "SchemaVersion": 2,
+            "ArtifactName": "/",
+            "ArtifactType": "rootfs",
+            "Metadata": {"OS": {"Family": "ubuntu", "Name": "24.04"}},
+            "Results": [
+                {
+                    "Target": "Ubuntu 24.04",
+                    "Class": "os-pkgs",
+                    "Type": "ubuntu",
+                    "Vulnerabilities": [
+                        {
+                            "VulnerabilityID": "CVE-2024-99999",
+                            "PkgName": "libexpat1",
+                            "InstalledVersion": "2.6.1-2build1",
+                            "FixedVersion": "2.6.1-2ubuntu0.2",
+                            "Severity": "HIGH",
+                        }
+                    ],
+                }
+            ],
+        }
+    ).encode("utf-8")
+
+    with Storage(":memory:") as storage:
+        imp = import_trivy_bytes(report_bytes, scan_id="ub-scan-1", scanner_version="0.71.2")
+        storage.save_scan(imp.run, imp.findings, imp.raw_content)
+
+        app = TrivyScanApp(
+            storage,
+            trivy_status=TrivyStatus(
+                kind=TrivyStatusKind.INSTALLED,
+                version="0.71.2",
+                executable_path="/usr/bin/trivy",
+            ),
+            inventory=inv,
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            # 1. ScanModal: Cancel default -> Right selects Start -> Left returns to Cancel -> Up enters Yazi picker
+            await pilot.press("s")
+            await pilot.pause()
+            assert isinstance(app.screen, ScanModal)
+            assert app.screen.focused is not None
+            assert app.screen.focused.id == "btn-cancel"
+
+            await pilot.press("right")
+            await pilot.pause()
+            assert app.screen.focused.id == "btn-start-scan"
+
+            await pilot.press("left")
+            await pilot.pause()
+            assert app.screen.focused.id == "btn-cancel"
+
+            await pilot.press("up")
+            await pilot.pause()
+            assert app.screen.focused.id == "yazi-picker"
+
+            await pilot.press("escape")
+            await pilot.pause()
+
+            # 2. ImportModal: Cancel default -> Right selects Import -> Left returns to Cancel
+            await pilot.press("i")
+            await pilot.pause()
+            assert isinstance(app.screen, ImportModal)
+            assert app.screen.focused is not None
+            assert app.screen.focused.id == "btn-cancel"
+
+            await pilot.press("right")
+            await pilot.pause()
+            assert app.screen.focused.id == "btn-import"
+
+            await pilot.press("left")
+            await pilot.pause()
+            assert app.screen.focused.id == "btn-cancel"
+            await pilot.press("escape")
+            await pilot.pause()
+
+            # 3. Plan -> Dry-run (D) -> ApprovalModal (A): Cancel default -> Right selects Approve -> Left returns to Cancel
+            await pilot.press("3")
+            await pilot.pause()
+            await pilot.press("d")
+            for _ in range(10):
+                await pilot.pause()
+                if app.current_plan is not None and app.current_plan.items[0].eligibility == Eligibility.ELIGIBLE:
+                    break
+            assert app.current_plan is not None
+            assert app.current_plan.items[0].eligibility == Eligibility.ELIGIBLE
+
+            await pilot.press("a")
+            await pilot.pause()
+            assert isinstance(app.screen, ApprovalModal)
+            assert app.screen.focused is not None
+            assert app.screen.focused.id == "btn-cancel"
+
+            await pilot.press("right")
+            await pilot.pause()
+            assert app.screen.focused.id == "btn-approve"
+
+            await pilot.press("left")
+            await pilot.pause()
+            assert app.screen.focused.id == "btn-cancel"
+
+            await pilot.press("escape")
+            await pilot.pause()
+
+
+async def test_scan_modal_checklist_and_yazi_directory_picker(tmp_path: Path) -> None:
+    (tmp_path / "alpha" / "nested").mkdir(parents=True)
+    (tmp_path / "beta").mkdir()
+    (tmp_path / ".secret").mkdir()
+    (tmp_path / "alpha" / "readme.txt").write_text("hi", encoding="utf-8")
+
+    results: list[ScanModalSelection | None] = []
+    trivy_ok = TrivyStatus(kind=TrivyStatusKind.INSTALLED, version="0.71.2", executable_path="/usr/bin/trivy")
+
+    with Storage(":memory:") as storage:
+        app = TrivyScanApp(storage, trivy_status=trivy_ok)
+        async with app.run_test(size=(120, 40)) as pilot:
+            modal = ScanModal(trivy_ok, start_dir=tmp_path)
+            app.push_screen(modal, results.append)
+            await pilot.pause()
+
+            opts = modal.query_one("#scan-options-list", ScanOptionsChecklist)
+            picker = modal.query_one("#yazi-picker", YaziDirectoryPicker)
+
+            # Default: Scan All checked, Cancel focused
+            assert opts.values["scan_all"] is True
+            assert modal.focused is not None and modal.focused.id == "btn-cancel"
+
+            # Focus checklist -> untick Language & App Libraries (index 2) and tick Offline Mode (index 4)
+            opts.focus()
+            await pilot.pause()
+            await pilot.press("down", "down", "space")  # index 2: pkg_lib -> False
+            await pilot.press("down", "down", "space")  # index 4: offline_db -> True
+            await pilot.pause()
+            assert opts.values["pkg_lib"] is False
+            assert opts.values["offline_db"] is True
+
+            # Down from last checklist row enters Yazi directory picker
+            await pilot.press("down")
+            await pilot.pause()
+            assert modal.focused is picker
+            assert picker.active_directory().name == "alpha"
+
+            # Drill into alpha/ with Right, then back up to parent with Left (keeps cursor on alpha)
+            await pilot.press("right")
+            await pilot.pause()
+            assert picker.current_dir == (tmp_path / "alpha").resolve()
+            assert picker.active_directory().name == "nested"
+
+            await pilot.press("left")
+            await pilot.pause()
+            assert picker.current_dir == tmp_path.resolve()
+            assert picker.active_directory().name == "alpha"
+
+            # Move down to beta/ and tick it with Space -> automatically unchecks Scan All!
+            await pilot.press("down", "space")
+            await pilot.pause()
+            assert picker.selected_dir == (tmp_path / "beta").resolve()
+            assert opts.values["scan_all"] is False
+
+            # Toggle hidden dot-directories with `.`
+            await pilot.press(".")
+            await pilot.pause()
+            assert picker.show_hidden is True
+
+            # Tab to buttons -> Cancel default -> Right to Start -> Enter confirms selection
+            await pilot.press("tab")
+            await pilot.pause()
+            assert modal.focused is not None and modal.focused.id == "btn-cancel"
+            await pilot.press("right", "enter")
+            await pilot.pause()
+
+    assert len(results) == 1
+    chosen = results[0]
+    assert chosen is not None
+    assert chosen.target_path == str((tmp_path / "beta").resolve())
+    assert chosen.mode == "filesystem"
+    assert chosen.pkg_types == ("os",)
+    assert chosen.offline_db is True

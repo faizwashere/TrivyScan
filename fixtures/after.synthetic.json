@@ -1,0 +1,36 @@
+{
+  "SchemaVersion": 2,
+  "ArtifactName": "synthetic-local-rootfs",
+  "ArtifactType": "filesystem",
+  "Metadata": {
+    "OS": {
+      "Family": "debian",
+      "Name": "synthetic"
+    }
+  },
+  "Results": [
+    {
+      "Target": "synthetic-rootfs",
+      "Class": "os-pkgs",
+      "Type": "debian",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "DEMO-002",
+          "PkgName": "demo-runtime",
+          "InstalledVersion": "2.0",
+          "FixedVersion": "",
+          "Severity": "HIGH",
+          "Title": "Synthetic fixture finding"
+        },
+        {
+          "VulnerabilityID": "DEMO-003",
+          "PkgName": "demo-other",
+          "InstalledVersion": "3.0",
+          "FixedVersion": "",
+          "Severity": "HIGH",
+          "Title": "Synthetic new finding"
+        }
+      ]
+    }
+  ]
+}

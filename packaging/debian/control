@@ -1,0 +1,35 @@
+Source: trivyscan
+Section: admin
+Priority: optional
+Maintainer: faizwashere <16235007+faizwashere@users.noreply.github.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ dh-python,
+ python3-all (>= 3.11),
+ python3-setuptools,
+ pybuild-plugin-pyproject
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+Homepage: https://github.com/faizwashere/TrivyScan
+
+Package: trivyscan
+Architecture: all
+Depends:
+ ${misc:Depends},
+ ${python3:Depends},
+ python3 (>= 3.11),
+ python3-rich (>= 13.7),
+ python3-textual (>= 1.0),
+ python3-typer (>= 0.12)
+Suggests:
+ trivy (>= 0.45.0)
+Description: Local terminal frontend and remediation planner for upstream Trivy
+ TrivyScan is an independent, terminal-native CLI/TUI wrapper over an existing
+ upstream Trivy installation for authorized Ubuntu and Debian administration
+ over SSH.
+ .
+ It supports offline Trivy JSON report import, local read-only scanning with
+ existing upstream Trivy, conservative APT upgrade eligibility checks, dry-run
+ simulation, and before/after outcome comparison. It never bundles, forks, or
+ automatically upgrades Trivy, and works in import/demo mode when Trivy is
+ absent.

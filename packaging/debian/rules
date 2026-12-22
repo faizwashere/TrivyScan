@@ -1,0 +1,10 @@
+#!/usr/bin/make -f
+
+export PYBUILD_NAME=trivyscan
+export PYBUILD_DISABLE=test
+# Forbid any network access during package build
+export http_proxy=http://127.0.0.1:9
+export https_proxy=http://127.0.0.1:9
+
+%:
+	dh $@ --with python3 --buildsystem=pybuild

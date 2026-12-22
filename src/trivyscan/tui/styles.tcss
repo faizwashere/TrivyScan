@@ -1,0 +1,485 @@
+Screen {
+    background: #10151c;
+    color: #d8dee9;
+    layout: vertical;
+}
+
+#header-bar {
+    height: 1;
+    width: 100%;
+    background: #18202c;
+    color: #e5e9f0;
+    padding: 0 1;
+}
+
+#size-warning {
+    height: 1;
+    width: 100%;
+    background: #4c2a10;
+    color: #ffd08a;
+    padding: 0 1;
+    display: none;
+}
+
+#nav-bar {
+    height: 2;
+    width: 100%;
+    background: #131a24;
+    border-bottom: solid #3b4758;
+    padding: 0 1;
+}
+
+#main-content {
+    height: 1fr;
+    width: 100%;
+    padding: 0 1;
+}
+
+#footer-bar {
+    height: 2;
+    width: 100%;
+    background: #18202c;
+    color: #9aa7b8;
+    border-top: solid #3b4758;
+    padding: 0 1;
+}
+
+/* View containers */
+.view-pane {
+    height: 1fr;
+    width: 100%;
+    display: none;
+}
+
+.view-pane.active {
+    display: block;
+}
+
+/* Overview */
+#view-overview:focus {
+    border-left: solid #5e81ac;
+}
+
+#overview-metrics {
+    height: 4;
+    width: 100%;
+    layout: horizontal;
+    border-bottom: solid #3b4758;
+}
+
+.metric-box {
+    width: 1fr;
+    height: 3;
+    padding: 0 1;
+    content-align: left middle;
+}
+
+#overview-middle {
+    height: auto;
+    min-height: 6;
+    width: 100%;
+    layout: horizontal;
+    border-bottom: solid #3b4758;
+    padding: 1 0;
+}
+
+#overview-left {
+    width: 1fr;
+    padding: 0 1;
+}
+
+#overview-right {
+    width: 1fr;
+    padding: 0 1;
+    border-left: solid #3b4758;
+}
+
+#overview-comparison {
+    height: auto;
+    min-height: 4;
+    width: 100%;
+    padding: 1 1;
+}
+
+/* Findings */
+#findings-toolbar {
+    height: 1;
+    width: 100%;
+    layout: horizontal;
+    background: #131a24;
+    padding: 0 0;
+    margin-bottom: 1;
+}
+
+#findings-filter-label {
+    width: 1fr;
+}
+
+#search-input {
+    width: 32;
+    height: 1;
+    border: none;
+    background: #1e2736;
+    color: #e5e9f0;
+    padding: 0 1;
+    display: none;
+}
+
+#search-input.visible {
+    display: block;
+}
+
+#findings-body {
+    height: 1fr;
+    width: 100%;
+    layout: horizontal;
+}
+
+#findings-table {
+    width: 65%;
+    height: 1fr;
+    background: #10151c;
+}
+
+#findings-table.narrow {
+    width: 100%;
+}
+
+#findings-detail {
+    width: 35%;
+    height: 1fr;
+    border-left: solid #3b4758;
+    padding: 0 1;
+}
+
+#findings-detail:focus {
+    border-left: heavy #88c0d0;
+    background: #131a24;
+}
+
+#findings-detail.hidden {
+    display: none;
+}
+
+/* Plan */
+#plan-header {
+    height: 1;
+    width: 100%;
+    color: #88c0d0;
+    margin-bottom: 1;
+}
+
+#plan-table {
+    height: 1fr;
+    width: 100%;
+    background: #10151c;
+}
+
+#plan-status {
+    height: 4;
+    max-height: 8;
+    width: 100%;
+    border-top: solid #3b4758;
+    padding: 0 1;
+}
+
+#plan-status:focus {
+    border-top: heavy #88c0d0;
+    background: #131a24;
+}
+
+/* Compare */
+#compare-header {
+    height: 1;
+    width: 100%;
+    color: #88c0d0;
+    margin-bottom: 1;
+}
+
+#compare-table {
+    height: 9;
+    width: 100%;
+    background: #10151c;
+}
+
+#compare-transitions {
+    height: 1fr;
+    width: 100%;
+    background: #10151c;
+    border-top: solid #3b4758;
+}
+
+#compare-status {
+    height: 3;
+    max-height: 5;
+    width: 100%;
+    border-top: solid #3b4758;
+    padding: 0 1;
+}
+
+#compare-status:focus {
+    border-top: heavy #88c0d0;
+    background: #131a24;
+}
+
+/* History */
+#history-header {
+    height: 1;
+    width: 100%;
+    color: #88c0d0;
+    margin-bottom: 1;
+}
+
+#history-table {
+    height: 1fr;
+    width: 100%;
+    background: #10151c;
+}
+
+#history-status {
+    height: 2;
+    width: 100%;
+    border-top: solid #3b4758;
+    padding: 0 1;
+}
+
+/* DataTable tweaks */
+DataTable {
+    background: #10151c;
+    color: #d8dee9;
+}
+
+DataTable > .datatable--header {
+    background: #18202c;
+    color: #88c0d0;
+    text-style: bold;
+}
+
+DataTable > .datatable--cursor {
+    background: #23384a;
+    color: #eceff4;
+    text-style: bold;
+}
+
+/* Modals */
+ModalScreen {
+    align: center middle;
+    background: rgba(8, 12, 18, 0.75);
+}
+
+#modal-box {
+    width: 74;
+    max-width: 95%;
+    max-height: 85%;
+    height: auto;
+    background: #161d27;
+    border: solid #5e81ac;
+    padding: 1 2;
+}
+
+#modal-title {
+    text-style: bold;
+    color: #88c0d0;
+    margin-bottom: 1;
+}
+
+#modal-scroll {
+    height: auto;
+    max-height: 16;
+    width: 100%;
+    margin-bottom: 1;
+}
+
+#modal-body {
+    height: auto;
+    width: 100%;
+}
+
+#modal-actions {
+    height: 3;
+    layout: horizontal;
+    align: right middle;
+}
+
+#modal-actions Button {
+    margin-left: 1;
+    background: #222c3a;
+    color: #d8dee9;
+    border: tall #3b4758;
+}
+
+#modal-actions Button:focus {
+    background: #88c0d0;
+    color: #10151c;
+    text-style: bold;
+    border: tall #eceff4;
+}
+
+#import-path-input {
+    width: 100%;
+    margin-bottom: 1;
+}
+
+/* ScanModal with tickable options + Yazi-style directory picker */
+#scan-modal-box {
+    width: 96;
+    max-width: 98%;
+    max-height: 100%;
+    height: auto;
+    background: #161d27;
+    border: solid #5e81ac;
+    padding: 0 2;
+}
+
+#scan-modal-title {
+    height: 1;
+    width: 100%;
+}
+
+#scan-scope-banner {
+    height: 2;
+    width: 100%;
+    background: #10151c;
+    padding: 0 1;
+    margin-bottom: 0;
+}
+
+#scan-options-heading {
+    height: 1;
+    width: 100%;
+    margin-top: 0;
+}
+
+#scan-options-list {
+    height: 7;
+    width: 100%;
+    background: #121923;
+    border: solid #2f3b4c;
+    padding: 0 1;
+}
+
+#scan-options-list.compact {
+    height: 6;
+}
+
+#scan-options-list:focus {
+    border: solid #88c0d0;
+    background: #141e2b;
+}
+
+#yazi-heading {
+    height: 1;
+    width: 100%;
+}
+
+#yazi-picker {
+    height: 11;
+    width: 100%;
+    background: #10151c;
+    border: solid #2f3b4c;
+}
+
+#yazi-picker.compact {
+    height: 6;
+}
+
+#yazi-picker:focus {
+    border: solid #88c0d0;
+}
+
+#yazi-columns {
+    height: 1fr;
+    width: 100%;
+    layout: horizontal;
+}
+
+#yazi-parent {
+    width: 22%;
+    height: 1fr;
+    padding: 0 1;
+    border-right: solid #2a3442;
+}
+
+#yazi-parent.hidden {
+    display: none;
+}
+
+#yazi-current {
+    width: 46%;
+    height: 1fr;
+    padding: 0 1;
+    border-right: solid #2a3442;
+}
+
+#yazi-preview {
+    width: 32%;
+    height: 1fr;
+    padding: 0 1;
+}
+
+/* ScanProgressModal & TaskLoadingModal */
+#progress-modal-box {
+    width: 90;
+    max-width: 96%;
+    height: auto;
+    background: #161d27;
+    border: heavy #88c0d0;
+    padding: 1 2;
+}
+
+#progress-title {
+    height: 1;
+    width: 100%;
+    margin-bottom: 1;
+}
+
+#progress-scope {
+    height: 2;
+    width: 100%;
+    background: #10151c;
+    padding: 0 1;
+    margin-bottom: 1;
+}
+
+#progress-indicator {
+    height: 4;
+    width: 100%;
+    background: #121b26;
+    border: solid #2f3b4c;
+    padding: 0 1;
+    margin-bottom: 1;
+}
+
+#progress-log-heading {
+    height: 1;
+    width: 100%;
+}
+
+#progress-log-box {
+    height: 7;
+    width: 100%;
+    background: #10151c;
+    border: solid #2a3442;
+    padding: 0 1;
+    margin-bottom: 1;
+}
+
+#task-loading-box {
+    width: 66;
+    max-width: 94%;
+    height: auto;
+    background: #161d27;
+    border: heavy #88c0d0;
+    padding: 1 2;
+}
+
+#task-loading-indicator {
+    height: 1;
+    width: 100%;
+    margin-bottom: 1;
+}
+
+#task-loading-detail {
+    height: 2;
+    width: 100%;
+}

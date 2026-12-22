@@ -1,0 +1,11 @@
+#!/bin/sh
+set -e
+
+# Maintainer script restrictions
+# - Never delete user-owned reports, configuration, or SQLite history under
+#   ~/.local/share/trivyscan during remove or purge.
+# - Never alter unrelated packages or existing Trivy installations.
+
+#DEBHELPER#
+
+exit 0
