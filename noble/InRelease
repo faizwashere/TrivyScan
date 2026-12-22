@@ -1,0 +1,33 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+Date: Tue, 22 Dec 2026 06:11:46 +0000
+Description: TrivyScan for Ubuntu 24.04
+Label: TrivyScan
+Origin: TrivyScan
+MD5Sum:
+ 75a1acd97eb9daba342be289f181cc50             1007 Packages
+ ac50fa7e8b034f80b08abe31e17b40a2              679 Packages.gz
+SHA1:
+ 77afaad2884eabc84582b4fb76483dca1330fd71             1007 Packages
+ 053a4c12e4cb68df54d29d7bac92b84fb4539ebd              679 Packages.gz
+SHA256:
+ af2d77b11d2f97a2b1cd61326ce889a98111a0ba9edb90bcbd6ea6aa70e9b7fc             1007 Packages
+ 359cade29f8eac6b0fdbdbb5892b0975e6fbb9605fec54bd31efe4e79550a979              679 Packages.gz
+SHA512:
+ 71333955cfaabcc675d7e2a6d95933c6f44ce435cfc81cc47eacbef0f428ab15c816760ab57e0f4551b4b1760e3e81ba3e85c37a31c2749ebb520ba1095bed35             1007 Packages
+ 2b65161c2b9c0b7017ed479e4ca68859742c4ab91545307d0a5e5a1703417e0ebd5e224ab8e1ddacd9b9fe5c4af25a3b354124897fc133defa02ddc3f870e8d0              679 Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQGzBAEBCAAdFiEEulHev7iJbu0w3NU2Xj/DJGCNzGYFAmsqFKMACgkQXj/DJGCN
+zGZYLgv8CwTx1yooz7ULJsmw7V3ZXQWQiG8DSQz2LhF6cOnw1Fo8679bo7fyyWxV
+aOLLjBiZsqs1b+TK4XLvnBW9M4oGcbz5lpckCchrvHcc1J9PHODtfU32kZkHmNMM
+4KyM6AKlhcBCC3Di20mh58hueK/n07pNYAhkZpl3nB4hixXGMTMhfdzuN3i472DC
+ZPwszHhcMylHXiWs50DyKyGsgguSR5EapcQ5LWI8JG7lBupQe4I0PPPAbPXT3HYY
+U4LRWOtuLaNV44LdG5QrRYl3PfbVmCqyOfaxgXlDHyzoYAPsPrh93Y1JkTVyuyuF
+EJ6nOFJfe0ioeWnnqszpseyTIwHxlhcUkuoZDT3dy1fNKkAX5ynfTey7p0hUFbSl
+d1P327ZjWHXWbWLsrqGreiNUF/AehKzSTQ2rXa2C4v5pnEyd+MDFJbp5Ao26Q+BU
+o6Ai0OhIIBDmN6gzDF1F/gGIkrlh2xrFjj8ruhyWxF9nu2JjHgpJoc0U8zRrhvpH
+7XLcS597
+=/cay
+-----END PGP SIGNATURE-----
