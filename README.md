@@ -50,7 +50,25 @@ The publisher signs the repository. You do not need a personal signing key or a 
 )
 ```
 
-If verification fails, stop. Once setup succeeds, install by name.
+### Install TrivyScan and any missing Trivy dependency
+
+If verification fails, stop. Once the repository is configured, run the following as your normal user. The [Ubuntu installer](packaging/install-ubuntu.sh) checks your PATH and dpkg first. If Trivy is missing, it downloads the official package using [Aqua's signed APT repository](https://www.trivy.dev/docs/latest/getting-started/installation/) and installs both packages in one APT transaction. There is no separate Trivy confirmation. You may still need to enter your sudo password.
+
+```bash
+(
+  set -eu
+  setup=$(mktemp)
+  trap 'rm -f "$setup"' EXIT
+  curl -fsSL --retry 3 https://raw.githubusercontent.com/faizwashere/TrivyScan/main/packaging/install-ubuntu.sh -o "$setup"
+  echo "509d8b01ae9b4d103d4d2e646e25828eb6af051e5c6406b80e4ae270e5fc0cbd  $setup" | sha256sum -c -
+  bash "$setup"
+)
+trivyscan --version
+```
+
+The installer uses a temporary Aqua key and package index. It leaves existing Trivy installations and repositories alone. If you have no permanent Aqua repository, maintain Trivy separately. If either checksum fails, check this guide for an updated installer before retrying.
+
+For **TrivyScan only**, including offline demo and import use, skip the installer and run these commands instead. A plain APT install cannot detect a manual Trivy installation.
 
 ```bash
 sudo apt update
