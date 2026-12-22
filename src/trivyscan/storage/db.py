@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import sqlite3
 from pathlib import Path
 from typing import Iterable
@@ -180,7 +181,12 @@ def default_data_dir() -> Path:
     xdg = os.environ.get("XDG_DATA_HOME")
     if xdg:
         return Path(xdg) / "trivyscan"
-    return Path.home() / ".local" / "share" / "trivyscan"
+    legacy = Path.home() / ".local" / "share" / "trivyscan"
+    if platform.system() == "Windows" and not (legacy / "trivyscan.db").exists():
+        local = Path(os.environ.get("LOCALAPPDATA", ""))
+        if local.is_absolute():
+            return local / "TrivyScan"
+    return legacy
 
 
 def default_db_path() -> Path:

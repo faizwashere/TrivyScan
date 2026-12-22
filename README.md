@@ -1,12 +1,75 @@
 # TrivyScan (`trivyscan`)
 
-Independent, terminal-native CLI/TUI wrapper over an existing upstream Trivy installation for authorized local Ubuntu/Debian administration over SSH. Not affiliated with Aqua Security.
+TrivyScan is a terminal app for reviewing Trivy reports on Windows and Linux. Ubuntu and Debian also support local APT remediation planning. TrivyScan is independent of Aqua Security.
 
 ## Core Principles & Boundaries
 - **Thin read-only wrapper over upstream Trivy:** Detects and reuses an installed `trivy` executable (`>= 0.45.0`). TrivyScan **never** bundles, forks, maintains, or automatically upgrades Trivy or its vulnerability database, and **excludes `trivy` itself from all host remediation plans**.
 - **Offline-capable:** Works without Trivy installed for offline report import (`trivyscan import`) and synthetic demo (`trivyscan demo`).
 - **Conservative remediation planning:** Verifies local `dpkg-query` ownership, native Debian Policy §5.6.12 version comparison, `apt-cache policy` repository origin, protected-package rules, and unprivileged `apt-get -s --only-upgrade` dry-run simulation before permitting plan approval.
 - **Package changes:** The TUI and `trivyscan fix --interactive` can upgrade system packages via sudo after approval. For simulation only, use `trivyscan fix --dry-run` without `--interactive`.
+
+## Install on Windows 10 and 11
+
+Install [uv](https://docs.astral.sh/uv/) once if you do not already have it (`uv` automatically provides an isolated Python 3.11+ runtime when needed). No WSL or administrator privileges are required.
+
+```powershell
+winget install --id astral-sh.uv -e
+```
+
+### Automatic install from GitHub (sets PATH and installs Trivy if missing)
+
+Run the following in PowerShell as your normal Windows user. It downloads the [Windows installer](packaging/install-windows.ps1), verifies its SHA-256 checksum, detects Windows x64, automatically downloads and SHA-256-verifies the official Windows `trivy.exe` release if `trivy.exe` is not already on `PATH`, installs `trivyscan` into your isolated user tool environment, and configures your Windows user `PATH` (plus the current PowerShell session) so both commands work from any directory.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$setup = Join-Path ([IO.Path]::GetTempPath()) "install-windows-$([guid]::NewGuid().ToString('N')).ps1"
+try {
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/faizwashere/TrivyScan/main/packaging/install-windows.ps1' -OutFile $setup
+    if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne '4a24df5b1ce000839643c6b87b0212b3780a6d8da958e8613815c9b2c696173d') {
+        throw 'Installer SHA-256 checksum mismatch.'
+    }
+    Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+    & $setup
+} finally {
+    Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
+}
+```
+
+If you already cloned or extracted this repository, you can also run the installer directly from the checkout:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\packaging\install-windows.ps1
+```
+
+Optional installer flags:
+- `-TrivyExe "C:\path\to\trivy.exe"` — Copy an already-downloaded official `trivy.exe` into your user tool directory instead of downloading it.
+- `-SkipTrivy` — Install `trivyscan` and configure `PATH` without installing Trivy (for offline report import and demo mode).
+
+Existing `trivy.exe` installations on `PATH` are left untouched, and future Trivy updates remain user-managed. Verify and launch from any directory:
+
+```powershell
+trivy --version
+trivyscan doctor
+trivyscan
+```
+
+### Windows alternative without uv
+
+For a private installation without changing PATH, run the following from the folder containing `pyproject.toml`. No WSL or administrator privileges are needed.
+
+```powershell
+py -3 -m venv "$env:LOCALAPPDATA\TrivyScan\venv"
+$scripts = "$env:LOCALAPPDATA\TrivyScan\venv\Scripts"
+& "$scripts\python.exe" -m pip install .
+& "$scripts\trivyscan.exe" doctor
+& "$scripts\trivyscan.exe" demo
+```
+
+To open TrivyScan again, run `& "$env:LOCALAPPDATA\TrivyScan\venv\Scripts\trivyscan.exe"`. The **Import** action accepts existing Trivy JSON reports. You can review findings, compare reports, browse history and export results. The Windows Plan tab is read-only. APT simulation and package upgrades require Ubuntu or Debian.
+
+The doctor command checks an existing `trivy.exe` on your Windows PATH. Import and demo also work without it. Native testing covered Windows 11 x64, Trivy version detection and report workflows. Live Windows scans are unverified.
+
+New histories use `%LOCALAPPDATA%\TrivyScan\trivyscan.db`. TrivyScan continues using an existing `%USERPROFILE%\.local\share\trivyscan\trivyscan.db`. An explicit `--db` or `XDG_DATA_HOME` takes precedence.
 
 ## Install on Ubuntu 24.04 LTS
 
@@ -130,9 +193,9 @@ Open **Plan** with **3** and press **D** for a dry-run. Press **Enter** on a row
 
 ## Update or remove
 
-To update only TrivyScan, run `sudo apt update` and then `sudo apt install --only-upgrade trivyscan`.
+On Ubuntu, run `sudo apt update` and then `sudo apt install --only-upgrade trivyscan` to update TrivyScan. On Windows, rerun the Windows installer above to update TrivyScan, or run `uv tool uninstall trivyscan` to remove it.
 
-To uninstall the application and stop receiving repository updates, run the commands below. Your local report history remains in place.
+To uninstall the Ubuntu package and stop receiving repository updates, run the commands below. Your local report history remains in place.
 
 ```bash
 sudo apt remove trivyscan

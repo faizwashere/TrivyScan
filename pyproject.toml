@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "trivyscan"
 version = "0.1.2"
-description = "Original, local Linux defensive vulnerability remediation manager wrapping upstream Trivy."
+description = "Local Trivy report review for Windows and Linux, with APT planning for Ubuntu and Debian."
 readme = "README.md"
 requires-python = ">=3.11"
 license = {file = "LICENSE"}

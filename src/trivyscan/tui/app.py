@@ -508,6 +508,10 @@ class TrivyScanApp(App[None]):
         self.current_plan = build_plan(b, selected, inventory=inv, simulate=simulate)
         self._plan_simulated = simulate
 
+    def _windows_report_only(self) -> bool:
+        return (self.inventory.distro.system == "Windows" and self.current_plan is not None
+                and not self.current_plan.is_synthetic)
+
     def compose(self) -> ComposeResult:
         yield Static("", id="header-bar")
         yield Static("", id="size-warning")
@@ -688,6 +692,8 @@ class TrivyScanApp(App[None]):
             hint = "↑↓ Rows  Space Toggle  Ctrl+A All/none  Enter Details  D Dry-run  A Review  Esc Back  Q Quit"
             if narrow:
                 hint = "↑↓ Rows  Space Toggle  Ctrl+A All/none  Enter Info  D Dry-run  A Review  Q Quit"
+            if self._windows_report_only():
+                hint = "↑↓ Rows  Enter Details  ←→ Views  Q Quit"
         elif self.current_view == "compare":
             hint = "←→ Views  ↑↓ Rows  Tab Pane  Enter Drilldown  B Baseline  N After  E Export  Q Quit"
             if narrow:
@@ -1008,9 +1014,10 @@ class TrivyScanApp(App[None]):
             return
         selected = len(self.fix_selection.selected)
         total = len(self.fix_selection.requires)
-        self.query_one("#plan-header", Static).update(
-            Text(f"Plan {p.id} | {p.status.value} | {selected}/{total} fixes selected | Ctrl+A All/none")
-        )
+        header = f"Plan {p.id} | {p.status.value} | {selected}/{total} fixes selected | Ctrl+A All/none"
+        if self._windows_report_only():
+            header = "Plan | Windows report review only | APT actions require Ubuntu or Debian"
+        self.query_one("#plan-header", Static).update(Text(header))
         idx = self.query_one("#plan-table", DataTable).cursor_row
         reason = "No packages in this plan."
         if 0 <= idx < len(p.items):
@@ -1431,6 +1438,8 @@ class TrivyScanApp(App[None]):
             self._change_fixes(all_fixes=True)
 
     def _change_fixes(self, *, all_fixes: bool = False) -> None:
+        if self._windows_report_only():
+            return
         plan = self.current_plan
         if plan is None or not plan.items:
             return
@@ -1488,6 +1497,8 @@ class TrivyScanApp(App[None]):
 
     def action_run_dry_run(self) -> None:
         if self._is_typing() or self.current_view != "plan":
+            return
+        if self._windows_report_only():
             return
         b = self._get_run(self.baseline_id)
         if b is None:
@@ -1565,6 +1576,8 @@ class TrivyScanApp(App[None]):
 
     def action_review_approval(self) -> None:
         if self._is_typing() or self.current_view != "plan":
+            return
+        if self._windows_report_only():
             return
         if self.current_plan is None:
             return

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import re
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from trivyscan.inventory.linux import DistroInfo, InventoryAdapter, detect_distro
@@ -37,6 +39,15 @@ def parse_version_tuple(raw: str) -> tuple[int, int, int] | None:
 
 
 def _default_which(name: str) -> str | None:
+    if platform.system() == "Windows":
+        # Avoid implicit current-directory lookup and batch-file wrappers.
+        for entry in os.get_exec_path():
+            directory = Path(entry.strip('"'))
+            if directory.is_absolute():
+                candidate = directory / "trivy.exe"
+                if candidate.is_file():
+                    return str(candidate)
+        return None
     return shutil.which(name)
 
 
@@ -46,6 +57,8 @@ def _default_run_version(executable: str) -> tuple[int, str]:
             [executable, "--version"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
             shell=False,
@@ -149,7 +162,15 @@ def run_doctor(
     plat = f"{platform.system()} {platform.release()} ({platform.machine()})"
     status = trivy_status if trivy_status is not None else detect_trivy(inventory=inv)
 
-    if status.kind == TrivyStatusKind.INSTALLED:
+    if dist.system == "Windows":
+        guidance = {
+            TrivyStatusKind.INSTALLED: "Windows trivy.exe detected.",
+            TrivyStatusKind.MISSING: "No trivy.exe on PATH. Report import and demo work without it.",
+            TrivyStatusKind.INCOMPATIBLE: status.message,
+            TrivyStatusKind.ERROR: status.message,
+        }[status.kind]
+        guidance += " Report review, comparison and export are available. APT actions require Ubuntu or Debian."
+    elif status.kind == TrivyStatusKind.INSTALLED:
         guidance = (
             "Ready for read-only local Trivy scan, report import, and APT dry-run planning. "
             "Existing Trivy remains user-managed."
@@ -173,7 +194,7 @@ def run_doctor(
     else:
         guidance = "Verify local Trivy executable permissions/output or continue in import-only mode."
 
-    if not dist.supported:
+    if not dist.supported and dist.system != "Windows":
         guidance = f"{dist.reason} " + guidance
 
     return DoctorReport(

@@ -37,7 +37,7 @@ from trivyscan.tui import TrivyScanApp
 
 app = typer.Typer(
     name="trivyscan",
-    help="TrivyScan: defensive local Linux vulnerability remediation manager wrapping upstream Trivy.",
+    help="TrivyScan: local Trivy report review on Windows and Linux, with APT planning on Ubuntu and Debian.",
     no_args_is_help=False,
 )
 console = Console()
@@ -396,14 +396,14 @@ def fix(
 
 @app.command()
 def doctor() -> None:
-    """Run read-only Trivy and Ubuntu/Debian environment readiness checks."""
+    """Check local Trivy and platform capabilities without making changes."""
     rep = run_doctor()
     console.print(f"Platform: {rep.platform_name}")
-    console.print(f"Distro:   {rep.distro_name} (Ubuntu/Debian APT supported: {rep.supported_os})")
+    console.print(f"APT:      {rep.distro_name} ({'available' if rep.supported_os else 'unavailable'})")
     console.print(f"Python:   {rep.python_version}")
     console.print(f"Trivy:    {rep.trivy.label}")
     if rep.trivy.executable_path:
-        console.print(f"Path:     {rep.trivy.executable_path}")
+        console.print(Text(f"Path:     {rep.trivy.executable_path}"))
     if rep.trivy.db_info:
         console.print(f"DB Info:  {rep.trivy.db_info}")
     if rep.trivy.trusted_candidate_available:
@@ -419,8 +419,11 @@ def doctor() -> None:
 def setup() -> None:
     """Show read-only Trivy setup status (never modifies repositories or upgrades Trivy)."""
     rep = run_doctor()
-    console.print(f"Distro:       {rep.distro_name} (supported: {rep.supported_os})")
+    console.print(f"System:       {rep.distro_name}")
     console.print(f"Trivy status: {rep.trivy.label}")
+    if rep.distro_name == "Windows":
+        console.print(Text(rep.guidance))
+        return
     if rep.trivy.kind == TrivyStatusKind.INSTALLED:
         console.print("Compatible Trivy already installed. TrivyScan reuses it read-only without changes.")
     elif rep.trivy.kind == TrivyStatusKind.MISSING:
