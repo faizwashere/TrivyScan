@@ -1,0 +1,44 @@
+Package: trivyscan
+Architecture: all
+Version: 0.1.0-2
+Priority: optional
+Section: admin
+Maintainer: faizwashere <16235007+faizwashere@users.noreply.github.com>
+Installed-Size: 11413
+Depends: python3 (>= 3.12)
+Suggests: trivy (>= 0.45.0)
+Filename: ./trivyscan_0.1.0-2_all.deb
+Size: 1885046
+MD5sum: 2de659958bfaf38aa094b8d54ef10e32
+SHA1: e923441f30b0d52f315ed1ef41861e47ff30e077
+SHA256: 80e327b16b95c09f018e1cb033d998c0fabd5d199e654dc5a9a5e7ed08116168
+SHA512: d2d9a94522b6f70fbde1018b6e49921c842b1533dde44efc3266b20b1ef662ff627b6217958052fcbcbbdfb1314324273de779d6e5caa243c35b64a9b98aa3dc
+Description: Local terminal frontend and remediation planner for upstream Trivy
+ TrivyScan is an independent, terminal-native CLI/TUI wrapper over an existing
+ upstream Trivy installation for authorized Ubuntu and Debian administration
+ over SSH. Supports offline report import, read-only local scanning, APT
+ dry-run upgrade simulation, and before/after comparison without modifying
+ or automatically upgrading Trivy.
+
+Package: trivyscan
+Architecture: all
+Version: 0.1.1-1
+Priority: optional
+Section: admin
+Maintainer: faizwashere <16235007+faizwashere@users.noreply.github.com>
+Installed-Size: 11410
+Depends: python3 (>= 3.12)
+Suggests: trivy (>= 0.45.0)
+Filename: ./trivyscan_0.1.1-1_all.deb
+Size: 1884450
+MD5sum: c46608b9f2cf4e331c56b108ccdb0026
+SHA1: 3ef1eed90c541121091f058b1e29476ac04c4f17
+SHA256: 29de4a629eb66053c9317d9da3cd367e3c7403c7cb566545fd5ca328ea37b431
+SHA512: 19cf1015b5d3d5d066d96f645cece5bd8716c5491121d40e08969542b1b1a213a4f05fb5ef1a80f2a9a7380fd6ae81b2ce31b92e1df84f5ec9b46ae6a3b0d01c
+Description: Local terminal frontend and remediation planner for upstream Trivy
+ TrivyScan is an independent, terminal-native CLI/TUI wrapper over an existing
+ upstream Trivy installation for authorized Ubuntu and Debian administration
+ over SSH. Supports offline report import, read-only local scanning, APT
+ dry-run upgrade simulation, and before/after comparison without modifying
+ or automatically upgrading Trivy.
+

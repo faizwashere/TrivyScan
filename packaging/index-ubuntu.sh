@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run in an isolated checkout of the apt branch. Pass its noble/ directory.
+# Run from the project root on main with apt/noble as the argument.
 set -euo pipefail
 cd "${1:?usage: index-ubuntu.sh /path/to/apt/noble}"
 test -f ../trivyscan.gpg

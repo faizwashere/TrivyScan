@@ -1,6 +1,6 @@
 # Ubuntu 24.04 release process
 
-Source lives on `main`. The independent `apt` branch contains the public key and a flat repository under `noble/`. The source checkout never needs a private signing key.
+Keep source and releases together on `main`. The public key is in `apt/trivyscan.gpg` and the signed repository is in `apt/noble/`. Keep private keys outside the checkout.
 
 ## Build
 
@@ -20,11 +20,11 @@ Only the download step needs network access. The Ubuntu build uses private, hash
 
 ## Index and sign
 
-Use a separate checkout of the `apt` branch. Copy the new verified package into its `noble/` directory. Preserve existing versions. Set `repo` to the absolute path of that checkout. Run the following from the source root in a trusted signing environment with the dedicated GnuPG keyring selected.
+Copy the verified package into `apt/noble/` on `main`. Preserve existing versions. Run the following from the source root in a trusted signing environment with the dedicated GnuPG keyring selected.
 
 ```bash
-bash packaging/index-ubuntu.sh "$repo/noble"
-cd "$repo/noble"
+bash packaging/index-ubuntu.sh apt/noble
+cd apt/noble
 key=BA51DEBFB8896EED30DCD5365E3FC324608DCC66
 gpg --local-user "$key" --yes --digest-algo SHA256 --clearsign --output InRelease Release
 gpg --local-user "$key" --yes --armor --digest-algo SHA256 --detach-sign --output Release.gpg Release
@@ -33,10 +33,10 @@ gpgv --keyring ../trivyscan.gpg Release.gpg Release
 sha256sum -c SHA256SUMS
 ```
 
-Keep key material and backups outside both checkouts. The current key expires on 2029-12-21. Plan rotation before expiry and update the public key digest in the installation guide.
+Keep key material and backups outside the checkout. The current key expires on 2029-12-21. Plan rotation before expiry and update the public key digest in the installation guide.
 
 ## Verify and publish
 
 Use a disposable Noble system. Add the staged folder as a local APT source with the same scoped public key as in the installation guide. Check the APT candidate, installation, upgrade from an earlier revision, ordinary-user demo and import, and removal with history preserved. Check that changing a signed index causes APT to reject it. Never bypass signature checks.
 
-Publish the new package, indexes, signatures and checksums together on `apt`. Repeat the README installation from GitHub in a clean environment. Confirm the package origin and revision with `apt policy trivyscan`. The package must remain usable without Trivy.
+Publish the new package, indexes, signatures and checksums together under `apt/` on `main`. Repeat the README installation from GitHub in a clean environment. Confirm the package origin and revision with `apt policy trivyscan`. The package must remain usable without Trivy.

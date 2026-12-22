@@ -10,9 +10,20 @@ Independent, terminal-native CLI/TUI wrapper over an existing upstream Trivy ins
 
 ## Install on Ubuntu 24.04 LTS
 
-The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/apt) publishes **trivyscan 0.1.1-1** for Ubuntu 24.04 (Noble). Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
+The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/main/apt) publishes **trivyscan 0.1.1-1** for Ubuntu 24.04 (Noble). Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
 
 The package includes private Python libraries under `/usr/lib/trivyscan`. It leaves system Python libraries and existing Trivy installations alone. If you used the earlier pipx instructions, run `pipx uninstall trivyscan` first so the old command does not shadow `/usr/bin/trivyscan`.
+
+### Move an existing installation to the new URL
+
+If you set up the old `apt` branch using this guide, replace the dedicated source file once. The signing key is unchanged. New installations can skip to the next section.
+
+```bash
+echo 'deb [signed-by=/etc/apt/keyrings/trivyscan.gpg] https://raw.githubusercontent.com/faizwashere/TrivyScan/main/apt/noble/ ./' |
+  sudo tee /etc/apt/sources.list.d/trivyscan.list >/dev/null
+sudo apt update
+apt policy trivyscan
+```
 
 ### Add the signed repository once
 
@@ -28,7 +39,7 @@ The publisher signs the repository. You do not need a personal signing key or a 
 ```bash
 (
   set -eu
-  base=https://raw.githubusercontent.com/faizwashere/TrivyScan/apt
+  base=https://raw.githubusercontent.com/faizwashere/TrivyScan/main/apt
   key=$(mktemp)
   trap 'rm -f "$key"' EXIT
   curl -fsSL --retry 3 "$base/trivyscan.gpg" -o "$key"
