@@ -30,9 +30,11 @@ from trivyscan.scanner import (
     LocalScanRequest,
     ScanCancelledError,
     classify_trivy_log_phase,
+    estimate_scan_duration,
     execute_local_scan_async,
     import_trivy_bytes,
 )
+from trivyscan.models import ScanRun, ScanStatus
 from trivyscan.scanner.runner import ProgressCallback
 from trivyscan.storage import Storage
 from trivyscan.tui import TrivyScanApp
@@ -396,6 +398,12 @@ async def test_tui_live_scan_loading_screen_and_ingest(tmp_path: Path) -> None:
             # Verify ScanProgressModal loading screen is active while scan is running!
             assert isinstance(app.screen, ScanProgressModal)
 
+            await pilot.resize_terminal(80, 24)
+            await pilot.pause()
+            assert app.screen.query_one("#btn-cancel-scan").region.bottom <= 24
+            assert "Est. total" in str(app.screen.query_one("#progress-scope").render())
+            assert "Est. left" in str(app.screen.query_one("#progress-indicator").render())
+
             # Release scan completion -> ingests into SQLite, clears DEMO mode, loads 1 finding!
             gate.set()
             for _ in range(10):
@@ -408,3 +416,47 @@ async def test_tui_live_scan_loading_screen_and_ingest(tmp_path: Path) -> None:
             assert app._is_demo_active() is False
             assert len(app.baseline_findings) == 1
             assert app.baseline_findings[0].vulnerability_id == "CVE-2026-4242"
+
+
+def test_scan_time_estimator_history_db_cache_and_adaptive_remaining(tmp_path: Path) -> None:
+    # 1. Cold DB cache adds initial DB download allowance
+    cold = estimate_scan_duration(
+        tmp_path, mode="filesystem", pkg_types=("os",), db_cached_override=False
+    )
+    warm = estimate_scan_duration(
+        tmp_path, mode="filesystem", pkg_types=("os",), db_cached_override=True
+    )
+    assert cold.min_seconds > warm.min_seconds
+    assert "initial Trivy DB download" in cold.basis
+
+    # 2. Historical scan run calibrates estimate tightly around observed duration (20s)
+    past = ScanRun(
+        id="scan-hist1",
+        host_local_id="local",
+        started_at="2026-12-22T12:00:00Z",
+        finished_at="2026-12-22T12:00:20Z",
+        scanner_version="0.71.2",
+        vulnerability_db_metadata="v2",
+        source="scan",
+        scan_type="filesystem",
+        normalized_scope=f"{tmp_path} | filesystem",
+        normalized_options="mode=filesystem scanners=vuln pkg-types=os,library",
+        input_digest="a" * 64,
+        status=ScanStatus.COMPLETE,
+    )
+    hist_est = estimate_scan_duration(
+        tmp_path,
+        mode="filesystem",
+        pkg_types=("os", "library"),
+        past_runs=(past,),
+        db_cached_override=True,
+    )
+    assert "prior scan" in hist_est.basis
+    assert 12 <= hist_est.min_seconds <= 20 < hist_est.max_seconds
+
+    # 3. Adaptive remaining time never freezes at 0s even past max_seconds
+    assert "~" in hist_est.format_remaining(3.0)
+    assert "up to ~" in hist_est.format_remaining(float(hist_est.min_seconds))
+    overtime = hist_est.format_remaining(hist_est.max_seconds + 15)
+    assert overtime == "unknown (estimate exceeded)"
+    assert hist_est.format_remaining(hist_est.max_seconds) == overtime

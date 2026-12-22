@@ -8,6 +8,7 @@ from typing import Optional
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from trivyscan import __version__
@@ -22,6 +23,7 @@ from trivyscan.scanner import (
     ImportErrorDetail,
     ScanBlockedError,
     ScanExecutionError,
+    estimate_scan_duration,
     execute_local_scan_async,
     import_trivy_file,
     prepare_local_scan,
@@ -126,12 +128,20 @@ def scan(
         console.print(f"[yellow]Scan blocked:[/yellow] {exc}")
         raise typer.Exit(3)
 
+    est = estimate_scan_duration(
+        req.target_path,
+        mode=req.mode,
+        pkg_types=req.pkg_types,
+        skip_dirs=req.skip_dirs,
+        offline_db=req.offline_db,
+    )
     console.print("[bold]Read-Only Local Scan Scope Disclosure[/bold]")
-    console.print(f"  Scanner: Trivy {req.scanner_version} ({req.executable_path})")
-    console.print(f"  Mode:    {req.mode}")
-    console.print(f"  Target:  {req.target_path}")
-    console.print(f"  Command: {req.display_command}")
-    console.print("  Note:    Runs unprivileged; upstream Trivy manages its normal DB cache.")
+    console.print(f"  Scanner:  Trivy {req.scanner_version} ({req.executable_path})")
+    console.print(f"  Mode:     {req.mode}")
+    console.print(f"  Target:   {req.target_path}")
+    console.print(f"  Est.Time: {est.range_label} ({est.basis})")
+    console.print(f"  Command:  {req.display_command}")
+    console.print("  Note:     Runs unprivileged; upstream Trivy manages its normal DB cache.")
 
     if not confirm_scope:
         proceed = typer.confirm("Proceed with this read-only local scan?", default=False)
@@ -139,10 +149,19 @@ def scan(
             console.print("Scan cancelled.")
             raise typer.Exit(3)
 
+    import time as _time
+
+    t_start = _time.monotonic()
     try:
-        with console.status("[bold cyan]Starting local Trivy scan…[/bold cyan]") as status_ui:
+        with console.status(
+            f"[bold cyan]Starting local Trivy scan (Est. {est.range_label})…[/bold cyan]"
+        ) as status_ui:
             def _on_prog(phase: str, line: str) -> None:
-                status_ui.update(f"[bold cyan]{phase}[/bold cyan] {line[:72]}")
+                el = _time.monotonic() - t_start
+                rem = est.format_remaining(el)
+                status_ui.update(
+                    f"[bold cyan]{escape(phase)}[/bold cyan] [dim](elapsed {int(el)}s, est. left {rem})[/dim] {escape(line[:56])}"
+                )
 
             res = asyncio.run(execute_local_scan_async(req, on_progress=_on_prog))
     except ScanExecutionError as exc:

@@ -42,6 +42,7 @@ from trivyscan.scanner import (
     ImportErrorDetail,
     LocalScanRequest,
     ScanBlockedError,
+    estimate_scan_duration,
     import_trivy_file,
     prepare_local_scan,
 )
@@ -1184,7 +1185,10 @@ class TrivyScanApp(App[None]):
 
             self._launch_scan_with_loading(req, is_post_apply_rescan=False)
 
-        self.push_screen(ScanModal(self.trivy_status), _after_scan_modal)
+        self.push_screen(
+            ScanModal(self.trivy_status, past_runs=self.runs),
+            _after_scan_modal,
+        )
 
     def _launch_scan_with_loading(
         self,
@@ -1260,8 +1264,16 @@ class TrivyScanApp(App[None]):
                 _after_ingest,
             )
 
+        est = estimate_scan_duration(
+            req.target_path,
+            mode=req.mode,
+            pkg_types=req.pkg_types,
+            skip_dirs=req.skip_dirs,
+            offline_db=req.offline_db,
+            past_runs=self.runs,
+        )
         self.push_screen(
-            ScanProgressModal(req, async_runner_fn=self._async_scan_runner),
+            ScanProgressModal(req, estimate=est, async_runner_fn=self._async_scan_runner),
             _on_scan_finished,
         )
 

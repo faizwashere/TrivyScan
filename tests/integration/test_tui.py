@@ -319,36 +319,50 @@ async def test_scan_modal_checklist_and_yazi_directory_picker(tmp_path: Path) ->
             assert opts.values["pkg_lib"] is False
             assert opts.values["offline_db"] is True
 
-            # Down from last checklist row enters Yazi directory picker
-            await pilot.press("down")
+            # Down through last option (index 5: skip_external) enters folder browser
+            await pilot.press("down", "down")
             await pilot.pause()
             assert modal.focused is picker
             assert picker.active_directory().name == "alpha"
 
-            # Drill into alpha/ with Right, then back up to parent with Left (keeps cursor on alpha)
+            # Opening alpha/ with Right automatically selects alpha/ (no extra Space needed!)
             await pilot.press("right")
             await pilot.pause()
             assert picker.current_dir == (tmp_path / "alpha").resolve()
+            assert picker.selected_dir == (tmp_path / "alpha").resolve()
+            assert opts.values["scan_all"] is False
             assert picker.active_directory().name == "nested"
 
+            # Left goes back up to parent, positioning cursor on alpha/
             await pilot.press("left")
             await pilot.pause()
             assert picker.current_dir == tmp_path.resolve()
             assert picker.active_directory().name == "alpha"
 
-            # Move down to beta/ and tick it with Space -> automatically unchecks Scan All!
-            await pilot.press("down", "space")
+            # Instant `/` folder filter narrows down to beta/, then Down + Space selects beta/
+            await pilot.press("slash")
+            await pilot.pause()
+            await pilot.press("b", "e", "t", "down", "space")
             await pilot.pause()
             assert picker.selected_dir == (tmp_path / "beta").resolve()
             assert opts.values["scan_all"] is False
+            # Esc clears active filter without closing modal!
+            await pilot.press("escape")
+            await pilot.pause()
+            assert isinstance(app.screen, ScanModal)
+            assert picker.filter_text == ""
 
             # Toggle hidden dot-directories with `.`
             await pilot.press(".")
             await pilot.pause()
             assert picker.show_hidden is True
 
-            # Tab to buttons -> Cancel default -> Right to Start -> Enter confirms selection
-            await pilot.press("tab")
+            # Verify live scan time estimate is available
+            est = modal.current_estimate()
+            assert est is not None and est.max_seconds > est.min_seconds >= 1
+
+            # Focus cancel button -> Right to Start -> Enter confirms selection
+            modal.query_one("#btn-cancel").focus()
             await pilot.pause()
             assert modal.focused is not None and modal.focused.id == "btn-cancel"
             await pilot.press("right", "enter")
@@ -361,3 +375,42 @@ async def test_scan_modal_checklist_and_yazi_directory_picker(tmp_path: Path) ->
     assert chosen.mode == "filesystem"
     assert chosen.pkg_types == ("os",)
     assert chosen.offline_db is True
+
+
+async def test_compact_folder_picker(tmp_path: Path) -> None:
+    from textual.widgets import Input
+
+    (tmp_path / "alpha").mkdir()
+    (tmp_path / "beta").mkdir()
+    status = TrivyStatus(kind=TrivyStatusKind.INSTALLED, version="0.71.2")
+    with Storage(":memory:") as storage:
+        app = TrivyScanApp(storage, trivy_status=status)
+        async with app.run_test(size=(80, 24)) as pilot:
+            modal = ScanModal(status, start_dir=tmp_path)
+            app.push_screen(modal)
+            await pilot.pause()
+            picker = modal.query_one(YaziDirectoryPicker)
+            field = modal.query_one("#dir-filter-input", Input)
+            assert field.region.width >= 10 and field.region.height > 0
+            assert modal.query_one("#btn-cancel").region.bottom <= 24
+            await pilot.press("slash", "b", "e", "down", "right")
+            assert picker.current_dir == tmp_path.resolve() / "beta"
+            assert field.value == picker.filter_text == ""
+            await pilot.press("left", "slash")
+            field.value = str(tmp_path / "missing")
+            await pilot.press("enter")
+            assert modal.focused is field
+            assert picker.current_dir == tmp_path.resolve()
+            field.value = str(tmp_path / "alpha")
+            await pilot.press("enter")
+            assert picker.current_dir == tmp_path.resolve() / "alpha"
+            assert field.value == ""
+            await pilot.resize_terminal(120, 40)
+            await pilot.press("left")
+            await pilot.pause()
+            await pilot.click("#yazi-preview", offset=(3, 2))
+            assert picker.selected_dir is None
+            await pilot.click("#yazi-current", offset=(4, 4))
+            assert picker.selected_dir == tmp_path.resolve() / "beta"
+            await pilot.press("escape")
+            assert app.screen is not modal

@@ -23,6 +23,7 @@ from textual.timer import Timer
 from textual.widgets import Button, Static
 
 from trivyscan.sanitize import sanitize_text, truncate
+from trivyscan.scanner.estimator import ScanTimeEstimate, estimate_scan_duration
 from trivyscan.scanner.importer import ImportResult
 from trivyscan.scanner.runner import (
     AsyncRunnerFn,
@@ -75,11 +76,19 @@ class ScanProgressModal(ModalScreen[ScanProgressOutcome]):
         self,
         request: LocalScanRequest,
         *,
+        estimate: ScanTimeEstimate | None = None,
         async_runner_fn: AsyncRunnerFn | None = None,
         auto_start: bool = True,
     ) -> None:
         super().__init__()
         self.request = request
+        self.estimate: ScanTimeEstimate = estimate or estimate_scan_duration(
+            request.target_path,
+            mode=request.mode,
+            pkg_types=request.pkg_types,
+            skip_dirs=request.skip_dirs,
+            offline_db=request.offline_db,
+        )
         self._runner_fn: AsyncRunnerFn = async_runner_fn or _default_async_runner
         self._auto_start = auto_start
         self._cancel_event = asyncio.Event()
@@ -144,12 +153,14 @@ class ScanProgressModal(ModalScreen[ScanProgressOutcome]):
         )
         scope = self.query_one("#progress-scope", Static)
         pkgs = ",".join(self.request.pkg_types)
-        mode_note = "offline cached DB" if self.request.offline_db else "upstream DB managed by Trivy"
-        t = Text()
+        t = Text(no_wrap=True, overflow="ellipsis")
         t.append("Target: ", style="#9aa7b8")
-        t.append(truncate(self.request.target_path, 44), style="bold #7bd88f")
+        t.append(truncate(self.request.target_path, 40), style="bold #7bd88f")
         t.append(f"  |  Mode: {self.request.mode}  |  Types: {pkgs}\n", style="#d8dee9")
-        t.append(f"DB Mode: {mode_note}  (never shows fake percentage; press Esc to cancel safely)", style="#8a94a6")
+        t.append(
+            f"Est. total: {self.estimate.range_label} ({truncate(self.estimate.basis, 52)})",
+            style="#f0d060" if self.estimate.wsl_mnt_warning else "#8a94a6",
+        )
         scope.update(t)
         self._render_indicator()
         self._render_logs()
@@ -158,13 +169,20 @@ class ScanProgressModal(ModalScreen[ScanProgressOutcome]):
         if not self.is_mounted:
             return
         spinner = _SPINNER_FRAMES[self._tick % len(_SPINNER_FRAMES)]
-        pulse = _render_pulse_bar(self._tick)
-        elapsed = _format_elapsed(time.monotonic() - self._started_monotonic)
+        pulse = _render_pulse_bar(self._tick, width=12) if self.app.size.width >= 94 else ""
+        elapsed_sec = time.monotonic() - self._started_monotonic
+        elapsed = _format_elapsed(elapsed_sec)
+        rem_str = (
+            "cancelling…"
+            if self._cancelling
+            else self.estimate.format_remaining(elapsed_sec)
+        )
 
-        t = Text()
+        t = Text(no_wrap=True, overflow="ellipsis")
         t.append(f" {spinner} ", style="bold #88c0d0")
         t.append(pulse, style="bold #88c0d0" if not self._cancelling else "bold #ffad5c")
-        t.append(f"   Elapsed: {elapsed}\n", style="bold #e5e9f0")
+        t.append(f"  Elapsed: {elapsed}", style="bold #e5e9f0")
+        t.append(f"  |  Est. left: {rem_str}\n", style="bold #88c0d0")
         t.append(
             f"   Status: {self._phase}",
             style="bold #ffad5c" if self._cancelling else "#d8dee9",

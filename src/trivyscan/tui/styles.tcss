@@ -320,9 +320,9 @@ ModalScreen {
     margin-bottom: 1;
 }
 
-/* ScanModal with tickable options + Yazi-style directory picker */
+/* ScanModal with presets, filterable folder browser, tickable options, and live ETA */
 #scan-modal-box {
-    width: 96;
+    width: 100;
     max-width: 98%;
     max-height: 100%;
     height: auto;
@@ -344,6 +344,40 @@ ModalScreen {
     margin-bottom: 0;
 }
 
+#scan-presets {
+    height: 3;
+    width: 100%;
+    layout: horizontal;
+    align: left middle;
+}
+
+#scan-presets Button {
+    min-width: 16;
+    height: 3;
+    margin-right: 1;
+    background: #1d2633;
+    color: #d8dee9;
+    border: tall #3b4758;
+}
+
+#scan-presets Button:focus {
+    background: #88c0d0;
+    color: #10151c;
+    text-style: bold;
+}
+
+#dir-filter-input {
+    width: 1fr;
+    height: 3;
+    background: #10151c;
+    color: #e5e9f0;
+    border: tall #3b4758;
+}
+
+#dir-filter-input:focus {
+    border: tall #88c0d0;
+}
+
 #scan-options-heading {
     height: 1;
     width: 100%;
@@ -351,7 +385,7 @@ ModalScreen {
 }
 
 #scan-options-list {
-    height: 7;
+    height: 8;
     width: 100%;
     background: #121923;
     border: solid #2f3b4c;
@@ -359,7 +393,7 @@ ModalScreen {
 }
 
 #scan-options-list.compact {
-    height: 6;
+    height: 5;
 }
 
 #scan-options-list:focus {
@@ -373,7 +407,7 @@ ModalScreen {
 }
 
 #yazi-picker {
-    height: 11;
+    height: 10;
     width: 100%;
     background: #10151c;
     border: solid #2f3b4c;
@@ -393,32 +427,31 @@ ModalScreen {
     layout: horizontal;
 }
 
-#yazi-parent {
-    width: 22%;
-    height: 1fr;
-    padding: 0 1;
-    border-right: solid #2a3442;
-}
-
-#yazi-parent.hidden {
-    display: none;
-}
-
 #yazi-current {
-    width: 46%;
+    width: 64%;
     height: 1fr;
     padding: 0 1;
     border-right: solid #2a3442;
+}
+
+#yazi-current.full-width {
+    width: 100%;
+    border-right: none;
 }
 
 #yazi-preview {
-    width: 32%;
+    width: 36%;
     height: 1fr;
     padding: 0 1;
+}
+
+#yazi-preview.hidden {
+    display: none;
 }
 
 /* ScanProgressModal & TaskLoadingModal */
 #progress-modal-box {
+    max-height: 100%;
     width: 90;
     max-width: 96%;
     height: auto;
@@ -457,6 +490,7 @@ ModalScreen {
 
 #progress-log-box {
     height: 7;
+    max-height: 20vh;
     width: 100%;
     background: #10151c;
     border: solid #2a3442;
