@@ -406,11 +406,10 @@ async def test_tui_live_scan_loading_screen_and_ingest(tmp_path: Path) -> None:
 
             # Release scan completion -> ingests into SQLite, clears DEMO mode, loads 1 finding!
             gate.set()
-            for _ in range(10):
-                await asyncio.sleep(0.03)
-                await pilot.pause()
-                if not isinstance(app.screen, ScanProgressModal) and app.baseline_id is not None:
-                    break
+            # A cold Ubuntu package cache can take longer than the modal transition.
+            async with asyncio.timeout(10):
+                while isinstance(app.screen, ScanProgressModal) or app.baseline_id is None:
+                    await pilot.pause(0.05)
 
             assert app.baseline_id is not None and app.baseline_id.startswith("scan-")
             assert app._is_demo_active() is False

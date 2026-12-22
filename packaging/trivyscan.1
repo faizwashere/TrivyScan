@@ -1,0 +1,32 @@
+.TH TRIVYSCAN 1 "December 2026" "TrivyScan 0.1.0" "User Commands"
+.SH NAME
+trivyscan \- review local Trivy reports in a terminal
+.SH SYNOPSIS
+.B trivyscan
+.RI [ command ]
+.RI [ options ]
+.SH DESCRIPTION
+Run without arguments to open the terminal interface as an ordinary user.
+Use the number keys 1 through 5 to switch views and Q to quit.
+.SH COMMANDS
+.TP
+.B demo
+Explore synthetic reports without installing Trivy.
+.TP
+.B doctor
+Show the local operating system and Trivy installation status.
+.TP
+.BI "import " report.json
+Import a local JSON report.
+.TP
+.B history
+List stored reports.
+.TP
+.B findings
+Show the latest report's findings.
+.TP
+.B \-\-help
+List all commands and options.
+.SH NOTES
+Trivy is optional for demo and import. Package changes require separate
+approval. Do not run the entire application as root.

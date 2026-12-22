@@ -10,25 +10,44 @@ Independent, terminal-native CLI/TUI wrapper over an existing upstream Trivy ins
 
 ## Install on Ubuntu 24.04 LTS
 
-Use a regular user account. Only the Ubuntu prerequisite packages need sudo.
-The following commands install [commit 8af3451](https://github.com/faizwashere/TrivyScan/commit/8af3451c903c470400b2daf43307e2c471764cc6) in an isolated Python environment. Tested on Ubuntu 24.04 under WSL 2. Native Ubuntu testing is pending.
+The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/apt) publishes **trivyscan 0.1.0-2** for Ubuntu 24.04 (Noble). Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
+
+The package includes private Python libraries under `/usr/lib/trivyscan`. It leaves system Python libraries and existing Trivy installations alone. If you used the earlier pipx instructions, run `pipx uninstall trivyscan` first so the old command does not shadow `/usr/bin/trivyscan`.
+
+### Add the signed repository once
+
+Install the download tools if needed.
 
 ```bash
 sudo apt update
-sudo apt install curl pipx
-pipx ensurepath
-export PATH="$HOME/.local/bin:$PATH"
-
-curl -fL --retry 2 https://github.com/faizwashere/TrivyScan/archive/8af3451c903c470400b2daf43307e2c471764cc6.tar.gz -o trivyscan.tar.gz &&
-  echo '5152d16e8f6b7889b73c7b90cef4b85aaac744a2cde644c043c51aeb20e3dfe5  trivyscan.tar.gz' | sha256sum -c - &&
-  pipx install ./trivyscan.tar.gz
+sudo apt install ca-certificates curl
 ```
 
-If the checksum fails, stop and check the download against this README. To remove the application later, run `pipx uninstall trivyscan`.
+The following commands download the public key, check its SHA-256 digest, and limit that key to this APT source. They run no downloaded installer. The signing key fingerprint is `BA51 DEBF B889 6EED 30DC D536 5E3F C324 608D CC66`.
 
-### Can I use APT directly?
+```bash
+(
+  set -eu
+  base=https://raw.githubusercontent.com/faizwashere/TrivyScan/apt
+  key=$(mktemp)
+  trap 'rm -f "$key"' EXIT
+  curl -fsSL --retry 3 "$base/trivyscan.gpg" -o "$key"
+  echo "51cc87f3dd155483b46c7a79079a6421ad2fd44985c2025cb7358e42f4376cff  $key" | sha256sum -c -
+  sudo install -D -m 0644 "$key" /etc/apt/keyrings/trivyscan.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/trivyscan.gpg] $base/noble/ ./" |
+    sudo tee /etc/apt/sources.list.d/trivyscan.list >/dev/null
+)
+```
 
-This project has no published APT repository yet. **`sudo apt install trivyscan` requires a configured repository that provides the package.** Ubuntu 24.04's default Textual and Typer packages are older than the current Debian package requires. Use the installation above on Ubuntu 24.04.
+If verification fails, stop. Once setup succeeds, install by name.
+
+```bash
+sudo apt update
+sudo apt install trivyscan
+trivyscan --version
+```
+
+The CLI reports the application version (`0.1.0`). Use `apt policy trivyscan` to see the Debian revision and package source.
 
 ## First run
 
@@ -68,19 +87,29 @@ The progress view shows elapsed time and an estimated range. If the estimate exp
 - `trivyscan history` — List stored reports and status (`COMPLETE`, `PARTIAL`, `ERROR`, `DEMO`).
 - `trivyscan report --format json|csv --output <file>` — Export sanitized local JSON or formula-safe CSV.
 
-## Development and local Debian builds
+## Update or remove
 
-From a source checkout on Ubuntu with Python 3.11+, `python3-venv` and `dpkg-deb` available, run the tests and build a local package without sudo.
+To update only TrivyScan, run `sudo apt update` and then `sudo apt install --only-upgrade trivyscan`.
+
+To uninstall the application and stop receiving repository updates, run the commands below. Your local report history remains in place.
+
+```bash
+sudo apt remove trivyscan
+sudo rm -f /etc/apt/sources.list.d/trivyscan.list /etc/apt/keyrings/trivyscan.gpg
+sudo apt update
+```
+
+## Development
+
+From a source checkout with Python 3.11 or later and venv support, run the tests as a regular user.
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[dev]'
 .venv/bin/python -m pytest -q
-.venv/bin/python packaging/stage_deb.py
-apt-get -s install ./dist/trivyscan_0.1.0-1_all.deb
 ```
 
-The last command simulates dependency resolution. Only on a compatible test system where the simulation succeeds, install the verified local build with `sudo apt install ./dist/trivyscan_0.1.0-1_all.deb`. Use one installation method per system. Trivy is optional and remains user-managed.
+See the [Ubuntu packaging guide](packaging/README.md) for the offline build, release checks and signing process.
 
 ## Known Limitations
 - **Distro scope:** APT inventory and dry-run simulation target Ubuntu and Debian only (`os-pkgs`); language/container artifacts and other Linux families are classified `UNSUPPORTED` in MVP.
