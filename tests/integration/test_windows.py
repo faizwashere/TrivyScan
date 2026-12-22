@@ -28,11 +28,13 @@ from trivyscan.tui import TrivyScanApp
 REPO_ROOT = Path(__file__).resolve().parents[2]
 IS_WINDOWS = platform.system() == "Windows"
 WINDOWS_INSTALLER = REPO_ROOT / "packaging/install-windows.ps1"
+WINDOWS_CMD_LAUNCHER = REPO_ROOT / "packaging/trivyscan-windows-setup.cmd"
 
 
 def test_documented_windows_installer_checksum() -> None:
     digest = hashlib.sha256(WINDOWS_INSTALLER.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
     assert f"-cne '{digest}'" in (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"$expected='{digest}'" in WINDOWS_CMD_LAUNCHER.read_text(encoding="utf-8")
 
 
 def test_windows_path_lookup_and_readiness(tmp_path, monkeypatch):
@@ -95,7 +97,7 @@ async def test_windows_plan_is_read_only():
 
 
 @pytest.fixture(scope="session")
-def windows_installer_stubs(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+def windows_installer_stubs(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path, Path]:
     csc = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
     if not IS_WINDOWS or not csc.is_file():
         pytest.skip("Windows csc.exe required for PowerShell installer shim")
@@ -104,6 +106,8 @@ def windows_installer_stubs(tmp_path_factory: pytest.TempPathFactory) -> tuple[P
     uv_exe = out_dir / "uv.exe"
     ts_cs = out_dir / "trivyscan.cs"
     ts_exe = out_dir / "trivyscan-template.exe"
+    wg_cs = out_dir / "winget.cs"
+    wg_exe = out_dir / "winget.exe"
 
     uv_cs.write_text(
         """
@@ -149,22 +153,48 @@ class Program {
 """,
         encoding="utf-8",
     )
+    wg_cs.write_text(
+        """
+using System;
+using System.IO;
+class Program {
+    static int Main(string[] args) {
+        string log = Environment.GetEnvironmentVariable("MOCK_UV_LOG");
+        string uvSrc = Environment.GetEnvironmentVariable("MOCK_UV_SRC");
+        string linksDir = Environment.GetEnvironmentVariable("MOCK_WINGET_LINKS");
+        File.AppendAllText(log, "winget " + string.Join(" ", args) + "\\n");
+        Directory.CreateDirectory(linksDir);
+        File.Copy(uvSrc, Path.Combine(linksDir, "uv.exe"), true);
+        return 0;
+    }
+}
+""",
+        encoding="utf-8",
+    )
     subprocess.run([str(csc), "/nologo", f"/out:{uv_exe}", str(uv_cs)], check=True, capture_output=True)
     subprocess.run([str(csc), "/nologo", f"/out:{ts_exe}", str(ts_cs)], check=True, capture_output=True)
-    return uv_exe, ts_exe
+    subprocess.run([str(csc), "/nologo", f"/out:{wg_exe}", str(wg_cs)], check=True, capture_output=True)
+    return uv_exe, ts_exe, wg_exe
 
 
 @pytest.mark.skipif(not IS_WINDOWS, reason="Windows installer requires Windows PowerShell")
-@pytest.mark.parametrize("scenario", ["auto-standalone", "existing-checkout", "local-exe", "skip-trivy", "bad-digest"])
+@pytest.mark.parametrize(
+    "scenario",
+    ["auto-standalone", "auto-winget-uv", "cmd-launcher", "existing-checkout", "local-exe", "skip-trivy", "bad-digest"],
+)
 def test_windows_installer_auto_trivy_and_path(
     tmp_path: Path,
-    windows_installer_stubs: tuple[Path, Path],
+    windows_installer_stubs: tuple[Path, Path, Path],
     scenario: str,
 ) -> None:
-    uv_stub, ts_tpl = windows_installer_stubs
+    uv_stub, ts_tpl, wg_stub = windows_installer_stubs
     tools_dir = tmp_path / "tools"
     tools_dir.mkdir()
-    shutil.copy2(uv_stub, tools_dir / "uv.exe")
+    winget_links = tmp_path / "winget-links"
+    if scenario == "auto-winget-uv":
+        shutil.copy2(wg_stub, tools_dir / "winget.exe")
+    else:
+        shutil.copy2(uv_stub, tools_dir / "uv.exe")
     bin_dir = tmp_path / "uv-bin"
     log_file = tmp_path / "calls.log"
     log_file.write_text("", encoding="utf-8")
@@ -231,6 +261,14 @@ def test_windows_installer_auto_trivy_and_path(
             )
         )
 
+        if scenario == "auto-winget-uv":
+            patched = (
+                patched.replace("[Environment]::GetEnvironmentVariable('Path', 'User')", "''")
+                .replace("[Environment]::GetEnvironmentVariable('Path', 'Machine')", "''")
+                .replace('"$HOME\\.local\\bin"', "''")
+                .replace('"$env:LOCALAPPDATA\\Microsoft\\WinGet\\Links"', f"'{winget_links}'")
+            )
+
         if scenario == "existing-checkout":
             checkout = tmp_path / "checkout"
             (checkout / "packaging").mkdir(parents=True)
@@ -243,7 +281,17 @@ def test_windows_installer_auto_trivy_and_path(
 
         pwsh = shutil.which("pwsh") or shutil.which("powershell")
         assert pwsh is not None
-        cmd = [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script_path)]
+        if scenario == "cmd-launcher":
+            patched_digest = hashlib.sha256(script_path.read_bytes()).hexdigest()
+            orig_digest = hashlib.sha256(WINDOWS_INSTALLER.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+            cmd_script = tmp_path / "trivyscan-windows-setup.cmd"
+            cmd_script.write_text(
+                WINDOWS_CMD_LAUNCHER.read_text(encoding="utf-8").replace(orig_digest, patched_digest),
+                encoding="utf-8",
+            )
+            cmd = [str(cmd_script), "-SkipTrivy"]
+        else:
+            cmd = [pwsh, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script_path)]
         if scenario == "local-exe":
             local_trivy = tmp_path / "downloaded" / "trivy.exe"
             local_trivy.parent.mkdir()
@@ -253,12 +301,18 @@ def test_windows_installer_auto_trivy_and_path(
             cmd.append("-SkipTrivy")
 
         env = os.environ.copy()
-        env["PATH"] = str(tools_dir)
+        sys_root = os.environ.get("SystemRoot", r"C:\Windows")
+        if scenario == "cmd-launcher":
+            env["PATH"] = f"{tools_dir};{sys_root}\\System32;{sys_root}\\System32\\WindowsPowerShell\\v1.0"
+        else:
+            env["PATH"] = str(tools_dir)
         env["MOCK_UV_LOG"] = str(log_file)
         env["MOCK_UV_BIN"] = str(bin_dir)
         env["MOCK_TRIVYSCAN_TPL"] = str(ts_tpl)
+        env["MOCK_UV_SRC"] = str(uv_stub)
+        env["MOCK_WINGET_LINKS"] = str(winget_links)
 
-        res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=20)
+        res = subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=25)
         calls = log_file.read_text(encoding="utf-8").splitlines()
 
         if scenario == "bad-digest":
@@ -269,14 +323,21 @@ def test_windows_installer_auto_trivy_and_path(
             return
 
         assert res.returncode == 0, f"stdout={res.stdout}\nstderr={res.stderr}"
-        assert calls[0] == "uv tool dir --bin"
+        if scenario == "auto-winget-uv":
+            assert calls[0].startswith("winget install --id astral-sh.uv")
+            assert calls[1] == "uv tool dir --bin"
+        else:
+            assert calls[0] == "uv tool dir --bin"
         assert "uv tool update-shell" in calls
         assert any(c.startswith("trivyscan doctor | PATH=") and str(bin_dir) in c for c in calls)
 
-        if scenario == "auto-standalone":
+        if scenario in ("auto-standalone", "auto-winget-uv"):
             assert (bin_dir / "trivy.exe").read_bytes() == trivy_payload
             assert "uv tool install --reinstall-package trivyscan https://github.com/faizwashere/TrivyScan/archive/refs/heads/main.zip" in calls
             assert "/releases/latest" in requests_seen
+        elif scenario == "cmd-launcher":
+            assert not (bin_dir / "trivy.exe").exists()
+            assert not requests_seen
         elif scenario == "existing-checkout":
             assert not (bin_dir / "trivy.exe").exists()
             assert (tools_dir / "trivy.exe").read_bytes() == b"EXISTING-TRIVY"

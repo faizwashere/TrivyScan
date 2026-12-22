@@ -64,3 +64,25 @@ Description: Local terminal frontend and remediation planner for upstream Trivy
  dry-run upgrade simulation, and before/after comparison without modifying
  or automatically upgrading Trivy.
 
+Package: trivyscan
+Architecture: all
+Version: 0.1.3-1
+Priority: optional
+Section: admin
+Maintainer: faizwashere <16235007+faizwashere@users.noreply.github.com>
+Installed-Size: 11429
+Depends: python3 (>= 3.12)
+Suggests: trivy (>= 0.45.0)
+Filename: ./trivyscan_0.1.3-1_all.deb
+Size: 1888572
+MD5sum: 7e633e0e8748287ac88b603b6b0c1cf3
+SHA1: 6b272aa59f93f64036141d87943a312cd95ebfdb
+SHA256: 57eca1ddf38ac64aabaabb1318d252ead8ca39cac166f840eac2c162bc319e92
+SHA512: d7f4dd542eafb07f3c1af01a65112dbe51123b9a57f7def0eff18259aa4cce5cc26dd3f98e0b236d2d09ed258b3c7bbfbd4a0ecd658e48b8b435169d60320b9d
+Description: Local terminal frontend and remediation planner for upstream Trivy
+ TrivyScan is an independent, terminal-native CLI/TUI wrapper over an existing
+ upstream Trivy installation for authorized Ubuntu and Debian administration
+ over SSH. Supports offline report import, read-only local scanning, APT
+ dry-run upgrade simulation, and before/after comparison without modifying
+ or automatically upgrading Trivy.
+

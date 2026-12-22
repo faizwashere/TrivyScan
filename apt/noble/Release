@@ -1,16 +1,16 @@
-Date: Tue, 22 Dec 2026 08:16:35 +0000
+Date: Tue, 22 Dec 2026 10:02:06 +0000
 Description: TrivyScan for Ubuntu 24.04
 Label: TrivyScan
 Origin: TrivyScan
 MD5Sum:
- 1dc8c69e93bf40ae17f64b1ab148d06e             3021 Packages
- e195cd4e6e9f5efdcdc395c6c9141a88             1081 Packages.gz
+ 9d12795652fce9d30af2c54e3e1e4a65             4028 Packages
+ df385d5c54fe080adac9919f7b4f42a5             1274 Packages.gz
 SHA1:
- 250e6ebd39cebd3fa735d47fee01055daad686f0             3021 Packages
- 3f9b0d9191e070a831c40419e77a4ee94fcff043             1081 Packages.gz
+ 2e10b908597dc923408cd31f4758d29fa1db0247             4028 Packages
+ 934f973deb3fa98b75e520509588f4084142733b             1274 Packages.gz
 SHA256:
- 0d4d776a1731ec9e87dc081ef46beebff1647667d9c67d11c2f11faa15271a91             3021 Packages
- 02aab18b0fd800d64632e1e5b544a23dc976a68dc8123122bb7905efa1af6943             1081 Packages.gz
+ b85b3add35de0082864529a67d3a9b1215119d95ad0730d03004f6db5910cde5             4028 Packages
+ 30ee8f123ad35ce0c5c11a6ea57d8328fe60c11d3fb355c2163d90381cbbcc15             1274 Packages.gz
 SHA512:
- 049283b6c79ee0d1870363d835059c6a952471f3be428b118822d80c94e9642ac9236e0c9a543a1e8180bf657e508dc1c9f2c205b3846d619f6e68da7b2f8c2b             3021 Packages
- e33e0d51199cc943b16c1aa0e8343d7e459e095ece2974915f60777b008dda264f3c13accf04c6a444b25d3e171103bae1fbbb9fa2b18d02e7af9aee2185f3a9             1081 Packages.gz
+ 1513dcbd780a805ccecc3756b9cc287e65dc7e2d1666e712b374252839d924aad6802a256c162c9c352a71511b3e237d01419be264c6a6f2a0992148376d3f2a             4028 Packages
+ a9b1cfd45c86e745f2f8ac824cfaeedbc3f7f2b387fa3b0dc475c4020ecce493314dd26188385aa2f4c11d313870e116260e50d5c4a3403e87b54a2fabea10bb             1274 Packages.gz

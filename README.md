@@ -8,24 +8,30 @@ TrivyScan is a terminal app for reviewing Trivy reports on Windows and Linux. Ub
 - **Conservative remediation planning:** Verifies local `dpkg-query` ownership, native Debian Policy §5.6.12 version comparison, `apt-cache policy` repository origin, protected-package rules, and unprivileged `apt-get -s --only-upgrade` dry-run simulation before permitting plan approval.
 - **Package changes:** The TUI and `trivyscan fix --interactive` can upgrade system packages via sudo after approval. For simulation only, use `trivyscan fix --dry-run` without `--interactive`.
 
+## Releases & Direct Downloads
+
+Prebuilt installers and packages are available on [**GitHub Releases**](https://github.com/faizwashere/TrivyScan/releases/latest):
+
+| Platform | Asset | Usage |
+|---|---|---|
+| **Windows 10 / 11 (x64)** | `trivyscan-windows-setup.cmd` / `install-windows.ps1` | Double-click `trivyscan-windows-setup.cmd` (or run `install-windows.ps1` in PowerShell). Automatically installs `uv` if needed, downloads & SHA-256-verifies official `trivy.exe` if missing, installs `trivyscan`, and configures your user `PATH`. |
+| **Ubuntu 24.04 LTS (`.deb`)** | `trivyscan_0.1.3-1_all.deb` | Direct Debian package (`sudo apt install ./trivyscan_0.1.3-1_all.deb`), or use the signed APT repository below for automatic updates and one-transaction Trivy setup. |
+| **All platforms** | `SHA256SUMS` | SHA-256 digests for every release asset. |
+
 ## Install on Windows 10 and 11
 
-Install [uv](https://docs.astral.sh/uv/) once if you do not already have it (`uv` automatically provides an isolated Python 3.11+ runtime when needed). No WSL or administrator privileges are required.
-
-```powershell
-winget install --id astral-sh.uv -e
-```
+No WSL, pre-installed Python, or administrator privileges are required. If [uv](https://docs.astral.sh/uv/) is not installed yet, the installer automatically installs it via `winget` (`winget install --id astral-sh.uv -e`) and sets up an isolated Python 3.11+ runtime.
 
 ### Automatic install from GitHub (sets PATH and installs Trivy if missing)
 
-Run the following in PowerShell as your normal Windows user. It downloads the [Windows installer](packaging/install-windows.ps1), verifies its SHA-256 checksum, detects Windows x64, automatically downloads and SHA-256-verifies the official Windows `trivy.exe` release if `trivy.exe` is not already on `PATH`, installs `trivyscan` into your isolated user tool environment, and configures your Windows user `PATH` (plus the current PowerShell session) so both commands work from any directory.
+Download and run `trivyscan-windows-setup.cmd` from [GitHub Releases](https://github.com/faizwashere/TrivyScan/releases/latest), or run the following directly in PowerShell as your normal Windows user. It downloads the [Windows installer](packaging/install-windows.ps1), verifies its SHA-256 checksum, detects Windows x64, automatically downloads and SHA-256-verifies the official Windows `trivy.exe` release if `trivy.exe` is not already on `PATH`, installs `trivyscan` into your isolated user tool environment, and configures your Windows user `PATH` (plus the current PowerShell session) so both commands work from any directory.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $setup = Join-Path ([IO.Path]::GetTempPath()) "install-windows-$([guid]::NewGuid().ToString('N')).ps1"
 try {
     Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/faizwashere/TrivyScan/main/packaging/install-windows.ps1' -OutFile $setup
-    if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne '4a24df5b1ce000839643c6b87b0212b3780a6d8da958e8613815c9b2c696173d') {
+    if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne '4d7ec359b2574cfeb9f8d799aaa252ebd2dcbd88e6183756ae634db6fa9e77e2') {
         throw 'Installer SHA-256 checksum mismatch.'
     }
     Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
@@ -73,7 +79,7 @@ New histories use `%LOCALAPPDATA%\TrivyScan\trivyscan.db`. TrivyScan continues u
 
 ## Install on Ubuntu 24.04 LTS
 
-The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/main/apt) publishes **trivyscan 0.1.2-1** for Ubuntu 24.04 (Noble). Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
+The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/main/apt) publishes **trivyscan 0.1.3-1** for Ubuntu 24.04 (Noble). You can also download `trivyscan_0.1.3-1_all.deb` directly from [GitHub Releases](https://github.com/faizwashere/TrivyScan/releases/latest) and install it with `sudo apt install ./trivyscan_0.1.3-1_all.deb`. Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
 
 The package includes private Python libraries under `/usr/lib/trivyscan`. It leaves system Python libraries and existing Trivy installations alone. If you used the earlier pipx instructions, run `pipx uninstall trivyscan` first so the old command does not shadow `/usr/bin/trivyscan`.
 
@@ -139,7 +145,7 @@ sudo apt install trivyscan
 trivyscan --version
 ```
 
-The CLI reports the application version (`0.1.2`). Use `apt policy trivyscan` to see the Debian revision and package source.
+The CLI reports the application version (`0.1.3`). Use `apt policy trivyscan` to see the Debian revision and package source.
 
 ## First run
 

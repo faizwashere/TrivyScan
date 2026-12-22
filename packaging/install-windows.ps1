@@ -60,7 +60,17 @@ function Install-OfficialTrivy {
     $staged = "$Destination.$([guid]::NewGuid().ToString('N')).tmp"
     try {
         Invoke-WebRequest -UseBasicParsing -Uri $url -Headers @{ 'User-Agent' = 'TrivyScan-Windows-Installer' } -OutFile $archive
-        $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+        $sha256 = [Security.Cryptography.SHA256]::Create()
+        try {
+            $stream = [IO.File]::OpenRead($archive)
+            try {
+                $digest = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+            } finally {
+                $stream.Dispose()
+            }
+        } finally {
+            $sha256.Dispose()
+        }
         if ("sha256:$digest" -cne $assets[0].digest) {
             throw 'Trivy download failed SHA-256 verification.'
         }
@@ -82,13 +92,29 @@ function Install-OfficialTrivy {
 }
 
 $sessionPath = @($env:Path -split ';')
+$savedPath = @(
+    ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';')
+    ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';')
+)
 $uv = Find-ExecutableOnPath -FileName 'uv.exe' -PathEntries $sessionPath
 if (!$uv) {
-    $savedPath = @(
-        ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';')
-        ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';')
-    )
     $uv = Find-ExecutableOnPath -FileName 'uv.exe' -PathEntries $savedPath
+}
+if (!$uv) {
+    $winget = Find-ExecutableOnPath -FileName 'winget.exe' -PathEntries @($sessionPath + $savedPath + @("$env:LOCALAPPDATA\Microsoft\WindowsApps"))
+    if ($winget) {
+        Write-Host 'Installing uv via winget...'
+        & $winget install --id astral-sh.uv -e --source winget --accept-source-agreements --accept-package-agreements
+        if ($LASTEXITCODE -eq 0) {
+            $postWingetPaths = @(
+                ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';')
+                ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';')
+                "$HOME\.local\bin"
+                "$env:LOCALAPPDATA\Microsoft\WinGet\Links"
+            )
+            $uv = Find-ExecutableOnPath -FileName 'uv.exe' -PathEntries $postWingetPaths
+        }
+    }
 }
 if (!$uv) {
     throw 'Install uv first with winget install --id astral-sh.uv -e and rerun this installer.'
