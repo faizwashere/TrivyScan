@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -125,6 +126,17 @@ def test_protected_packages_and_plan_hash() -> None:
         p2 = build_plan(before.run, before.findings, created_at="2026-12-22T12:00:00Z")
         assert p1.plan_hash == p2.plan_hash
         assert all(i.eligibility != Eligibility.ELIGIBLE for i in p1.items)
+
+
+def test_plan_explains_protected_systemd_packages() -> None:
+    report = import_trivy_bytes((FIXTURES / "before.synthetic.json").read_bytes())
+    for package in ("systemd", "systemd-resolved", "systemd-sysv", "systemd-cryptsetup"):
+        finding = replace(report.findings[0], package_name=package, package_identity=package)
+        plan = build_plan(report.run, [finding])
+        item, = plan.items
+        assert item.eligibility == Eligibility.REVIEW
+        assert "Protected systemd component" in item.reason
+        assert item.action == "None"
 
 
 def test_sanitization_and_csv_formula_protection() -> None:

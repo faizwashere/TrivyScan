@@ -1,33 +1,33 @@
 -----BEGIN PGP SIGNED MESSAGE-----
 Hash: SHA256
 
-Date: Tue, 22 Dec 2026 07:38:26 +0000
+Date: Tue, 22 Dec 2026 08:16:35 +0000
 Description: TrivyScan for Ubuntu 24.04
 Label: TrivyScan
 Origin: TrivyScan
 MD5Sum:
- 74a583359cd5c049d09550585ef81d62             2014 Packages
- ac00e7dfd8d55753783e15d5faebf25a              885 Packages.gz
+ 1dc8c69e93bf40ae17f64b1ab148d06e             3021 Packages
+ e195cd4e6e9f5efdcdc395c6c9141a88             1081 Packages.gz
 SHA1:
- 179610b5e8b54186e9dc6f5fdbf117403b37446d             2014 Packages
- 95bfc2bcc5ee08b7acf647922716cc8866ec482b              885 Packages.gz
+ 250e6ebd39cebd3fa735d47fee01055daad686f0             3021 Packages
+ 3f9b0d9191e070a831c40419e77a4ee94fcff043             1081 Packages.gz
 SHA256:
- 2ba52fc55062da69fec377ac8f80c25e5aae39b8bd16213ddfb0b2596121008e             2014 Packages
- 57fa794a2015793228783a3ff59a6d30ff24488d8be1a464f7b4cdce9479f8ff              885 Packages.gz
+ 0d4d776a1731ec9e87dc081ef46beebff1647667d9c67d11c2f11faa15271a91             3021 Packages
+ 02aab18b0fd800d64632e1e5b544a23dc976a68dc8123122bb7905efa1af6943             1081 Packages.gz
 SHA512:
- 88aa0db70aa7cc2c702b7879ef73c82dffbcac6005c22110429dbb2eff36b52fcb054007cf874171068ec50dd05d6cc5abb20d5375f03f88032d2c39056ec11c             2014 Packages
- a3afaaf052b6013cc2357cd213ccf2bd7c8f7726adeb49ce085587331663626430b1956d0769de2bcc7e0db6fb7fd54d5c501337de72d0d5e37072feda5d3646              885 Packages.gz
+ 049283b6c79ee0d1870363d835059c6a952471f3be428b118822d80c94e9642ac9236e0c9a543a1e8180bf657e508dc1c9f2c205b3846d619f6e68da7b2f8c2b             3021 Packages
+ e33e0d51199cc943b16c1aa0e8343d7e459e095ece2974915f60777b008dda264f3c13accf04c6a444b25d3e171103bae1fbbb9fa2b18d02e7af9aee2185f3a9             1081 Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iQGzBAEBCAAdFiEEulHev7iJbu0w3NU2Xj/DJGCNzGYFAmsqKPIACgkQXj/DJGCN
-zGakDQwAkcx/yrUDCp87jc4WJnp9ONJOu73wwsIN5lrf6zLui8rRHtgEmu6kkhUz
-DKJyzSzACpZqiuXnU79UVnE1ksNg5tN+N32LtDkrNXQdWDsB/SAPZqhU1tqiqBmR
-PsdLrTUVmwFxhBemHcmIlAIs+C8IPCbhigvJ/xGv4Mw6/oFcp2W064GAN80WeZx0
-UrpnioUQt9wgwi+y0qNKZJsvJpDoUc/m7l0ZfGnVKkf7Izj6uG6Cux8j0J6e6igg
-xuAanCx+/FmeqLittXaLyf5QQoFm8GuywInq6eJhNJQxCF5UP/TxLNd5DYeDchnz
-8J7ENNM5hQHb2Q/udsNJI/Dw9vOqsG4IP2FUyCZ6tPh0iUYhR14WMR2FA/olhhpB
-bgTLcJgR9wuxRDw3h8A92EgjCnHLi++MQMxZlWjuX+5f0iE10JSTN1lZ7eS4KLCo
-aP3wHliGbP3RpsTCCBhFnlfSgHNtO9olIFD1W6nw84KrFXjpn3GmtXdJ6WBUW9gk
-aU+JRzWl
-=/s7r
+iQGzBAEBCAAdFiEEulHev7iJbu0w3NU2Xj/DJGCNzGYFAmsqMeQACgkQXj/DJGCN
+zGa7Egv/WDKm3pRcvO4SWoW7DSCx+XZfdjnlCgQ/0q/juVwS0v0OdZz9wnMF786H
+8p85F77pf9cTvq+q59LHlj5PkI5yL/Zst1Ml2ZfUHCBcXHLiD9WkHk3weMYD/lYV
+ysJz40duTEx4Msei7ORcvuo27Bh+UqKgEqLtgsJgiU1ER+M9L2dEuvYqm8WoUyyF
+0fK5t6oSktZOEAdCxK8Sg1gabkx4jtOlz9GtkQaO6vDvq96wd/M7EAYJmdBw/LtQ
+lGLIUwFbKcsjyGTDZkX56uOaFERfVJ8KP1+rnov/rUqOrDJ2Y5lFRpZ0PDe9V9YT
+KwGDiOqYPmzsi3gyfoRBe+mqU2nr/KMy8B77KB3FFJstCOnLqbZXSU71hUi8QmMa
+H58yD8aePRo1W5s6fVmXMJ8l3KSFXboATPnZ4SJbTPk+6tVJassSznlk3dACspUM
+fcDsVmxzYwihEB6vc0ZvYzjukD/j7S5yVjHVdd13/WTWVlLLJQ4xUVDgnkMqD/W8
+UITTEfBK
+=299X
 -----END PGP SIGNATURE-----

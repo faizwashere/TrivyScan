@@ -18,7 +18,7 @@ from trivyscan.inventory.linux import (
     parse_debian_version,
 )
 from trivyscan.models import Approval, Eligibility, Plan, PlanItem, RemediationAction
-from trivyscan.planner.policy import is_protected_package, validate_plan_for_approval
+from trivyscan.planner.policy import GROUP_UPGRADE_ACTION, is_protected_package, validate_plan_for_approval
 from trivyscan.sanitize import sanitize_text
 from trivyscan.storage.db import Storage
 
@@ -77,6 +77,7 @@ def build_narrow_apt_install_command(item: PlanItem, *, sudo_path: str = "/usr/b
     apt_args = [
         "/usr/bin/apt-get",
         "--only-upgrade",
+        "--no-remove",
         "--no-install-recommends",
         "-o",
         "Dpkg::Options::=--force-confdef",
@@ -116,7 +117,7 @@ def execute_approved_plan(
     which_fn: Callable[[str], str | None] = shutil.which,
     now_iso: str | None = None,
 ) -> ExecutionReport:
-    """Revalidate all safety gates and apply ONLY exact approved ELIGIBLE upgrades sequentially.
+    """Revalidate all safety gates and apply only the approved upgrades.
 
     Stops immediately on the first failed or unexpected package change and records full SQLite audit.
     """
@@ -144,6 +145,10 @@ def execute_approved_plan(
     commands: list[tuple[PlanItem, list[str]]] = [
         (item, build_narrow_apt_install_command(item, sudo_path=sudo_exe)) for item in eligible_items
     ]
+
+    grouped = any(item.action == GROUP_UPGRADE_ACTION for item in eligible_items)
+    if grouped and not all(item.action == GROUP_UPGRADE_ACTION for item in eligible_items):
+        raise ExecutionBlockedError("Inconsistent transaction grouping. Rebuild the plan.")
 
     approved_at = now_iso or _now_iso()
     try:
@@ -186,47 +191,35 @@ def execute_approved_plan(
             storage.save_remediation_action(act)
             actions.append(act)
 
-    for idx, (item, cmd_args) in enumerate(commands):
+    # Grouped plans were simulated as one set. Every argument is a validated
+    # name=version from the exact plan hash the user reviewed.
+    batches = [commands] if grouped else [[entry] for entry in commands]
+    for batch in batches:
+        cmd_args = batch[0][1][:-1] + [cmd[-1] for _, cmd in batch]
         started = _now_iso()
         exit_code = priv_runner(cmd_args)
         finished = _now_iso()
-
         inventory.clear_cache()
-        post_pkg = inventory.get_installed_package(item.package_name)
-        after_ver = post_pkg.version if post_pkg else "unknown"
-
-        version_ok = False
-        if exit_code == 0 and post_pkg is not None:
+        for item, _ in batch:
+            post_pkg = inventory.get_installed_package(item.package_name)
+            after_ver = post_pkg.version if post_pkg else "unknown"
             try:
-                version_ok = compare_debian_versions(after_ver, item.proposed_version) == 0
+                version_ok = post_pkg is not None and compare_debian_versions(after_ver, item.proposed_version) == 0
             except ValueError:
                 version_ok = False
 
-        if exit_code == 0 and version_ok:
-            completed += 1
-            act = RemediationAction(
-                id=hashlib.sha256(f"{plan.id}:{item.id}:{finished}".encode("utf-8")).hexdigest()[:16],
-                plan_id=plan.id,
-                plan_item_id=item.id,
-                package_name=item.package_name,
-                started_at=started,
-                finished_at=finished,
-                exit_status=0,
-                result="COMPLETED",
-                before_version=item.installed_version,
-                after_version=after_ver,
-                notes="Verified installed dpkg version matches approved target. Automatic rollback is not guaranteed.",
-            )
-            storage.save_remediation_action(act)
-            actions.append(act)
-        else:
-            failed += 1
-            halted_early = True
-            res_state = "FAILED" if exit_code != 0 else "UNKNOWN"
-            note = (
-                f"apt-get exited {exit_code}; post-check version={after_ver} (expected {item.proposed_version}). "
-                "Remaining actions halted; inspect host package state manually before replanning."
-            )
+            if exit_code == 0 and version_ok:
+                completed += 1
+                result = "COMPLETED"
+                note = "Verified installed dpkg version matches approved target. Automatic rollback is not guaranteed."
+            else:
+                failed += 1
+                halted_early = True
+                result = "FAILED" if exit_code != 0 else "UNKNOWN"
+                note = (
+                    f"apt-get exited {exit_code}; post-check version={after_ver} (expected {item.proposed_version}). "
+                    "Inspect host package state manually before replanning."
+                )
             act = RemediationAction(
                 id=hashlib.sha256(f"{plan.id}:{item.id}:{finished}".encode("utf-8")).hexdigest()[:16],
                 plan_id=plan.id,
@@ -235,7 +228,7 @@ def execute_approved_plan(
                 started_at=started,
                 finished_at=finished,
                 exit_status=exit_code,
-                result=res_state,
+                result=result,
                 before_version=item.installed_version,
                 after_version=after_ver,
                 notes=sanitize_text(note, max_length=280),
@@ -243,8 +236,10 @@ def execute_approved_plan(
             storage.save_remediation_action(act)
             actions.append(act)
 
-            # Mark any remaining unexecuted eligible items as SKIPPED due to early halt
-            for rem_item, _ in commands[idx + 1 :]:
+        if halted_early:
+            # A failed batch may have changed some packages. Audit every member
+            # of that batch and mark only commands never attempted as skipped.
+            for rem_item, _ in commands[completed + failed:]:
                 skipped += 1
                 skip_act = RemediationAction(
                     id=hashlib.sha256(f"{plan.id}:{rem_item.id}:halted".encode("utf-8")).hexdigest()[:16],

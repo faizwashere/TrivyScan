@@ -24,6 +24,7 @@ from trivyscan.models import (
 )
 
 POLICY_VERSION = "rev02-conservative-2"
+GROUP_UPGRADE_ACTION = "Upgrade together"
 
 # Packages explicitly protected from automatic or plan-based upgrades in MVP.
 PROTECTED_PACKAGE_PREFIXES: tuple[str, ...] = (
@@ -174,6 +175,7 @@ def build_plan(
     simulate: bool = False,
     created_at: str | None = None,
     ttl_minutes: int = 30,
+    group_upgrades: bool = False,
 ) -> Plan:
     """Group selected findings by package identity and build a conservative read-only plan.
 
@@ -289,7 +291,11 @@ def build_plan(
                     "vuln_ids": vuln_ids,
                     "highest_sev": highest_sev,
                     "elig": Eligibility.REVIEW,
-                    "reason": "Protected component (Trivy, kernel, SSH, boot, systemd, GPU, DB, or container runtime).",
+                    "reason": (
+                        "Protected systemd component. Review updates with the system administrator."
+                        if pkg_name.startswith(("systemd", "libsystemd"))
+                        else "Protected component. Automatic upgrades are disabled for this package."
+                    ),
                     "evidence": "Matched conservative protected-package policy.",
                     "impact": "Excluded from host remediation plans.",
                     "action": "None",
@@ -672,7 +678,12 @@ def build_plan(
             sim_status = "Blocked"
             sim_summary = "No candidate-eligible packages passed policy checks for APT dry-run. No changes made."
         else:
-            sim = inventory.simulate_upgrade(pre_eligible_pkgs, is_protected_fn=is_protected_package)
+            pins = {
+                str(d["pkg_name"]): str(d["proposed"]) for d in draft_items if d["pre_eligible"]
+            } if group_upgrades else None
+            sim = inventory.simulate_upgrade(
+                pre_eligible_pkgs, is_protected_fn=is_protected_package, versions=pins,
+            )
             simulation_digest = sim.simulation_digest
             if sim.ok:
                 sim_status = "Result available (dry-run passed)"
@@ -688,8 +699,11 @@ def build_plan(
                     pname = str(d["pkg_name"])
                     if pname in sim.upgraded_packages:
                         old_v, new_v = sim.upgraded_packages[pname]
-                        d["proposed"] = new_v
-                        if sim.restart_notes:
+                        if (old_v, new_v) != (d["installed"], d["proposed"]):
+                            d["elig"] = Eligibility.REVIEW
+                            d["reason"] = "APT dry-run versions differ from the reviewed candidate."
+                            d["action"] = "None"
+                        elif sim.restart_notes:
                             d["elig"] = Eligibility.REVIEW
                             d["reason"] = "APT dry-run touched coupled/restart-sensitive packages; review required."
                             d["impact"] = " ".join(sim.restart_notes)
@@ -698,7 +712,7 @@ def build_plan(
                             d["elig"] = Eligibility.ELIGIBLE
                             d["reason"] = f"Verified APT dry-run upgrade ({old_v} -> {new_v}); zero removals/new deps."
                             d["impact"] = f"apt-get -s clean ({sim.raw_summary}). Dry-run only."
-                            d["action"] = "Dry-run verified"
+                            d["action"] = GROUP_UPGRADE_ACTION if group_upgrades else "Dry-run verified"
                     else:
                         d["elig"] = Eligibility.REVIEW
                         d["reason"] = "APT dry-run did not schedule package for upgrade (possibly held/pinned)."
@@ -748,7 +762,8 @@ def build_plan(
     plan_id = f"plan-{plan_hash[:10]}"
     final_items = tuple(
         PlanItem(
-            id=i.id,
+            # A subset and its parent can contain the same package in the audit log.
+            id=f"{plan_id}:{i.id}",
             plan_id=plan_id,
             package_identity=i.package_identity,
             package_name=i.package_name,
@@ -876,11 +891,19 @@ def validate_plan_for_approval(
                 status=PlanStatus.INVALIDATED,
                 reasons=("Installed package versions or APT candidates changed since plan creation.",),
             )
+        pins = None
+        if any(i.action == GROUP_UPGRADE_ACTION for i in eligible_items):
+            pins = {i.package_name: i.proposed_version for i in eligible_items}
         live_sim = inventory.simulate_upgrade(
             [i.package_name for i in eligible_items],
-            is_protected_fn=is_protected_package,
+            is_protected_fn=is_protected_package, versions=pins,
         )
-        if not live_sim.ok or live_sim.simulation_digest != plan.simulation_digest:
+        expected = {item.package_name: (item.installed_version, item.proposed_version) for item in eligible_items}
+        if (
+            not live_sim.ok or live_sim.simulation_digest != plan.simulation_digest
+            or live_sim.upgraded_packages != expected or live_sim.restart_notes
+            or live_sim.newly_installed or live_sim.removed_packages
+        ):
             return PlanApprovalCheck(
                 allowed=False,
                 status=PlanStatus.INVALIDATED,

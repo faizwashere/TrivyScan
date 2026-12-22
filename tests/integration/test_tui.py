@@ -435,3 +435,48 @@ async def test_error_overview_does_not_show_zero_findings() -> None:
             await pilot.pause()
             assert "Unique CVEs: N/A" in str(app.query_one("#overview-left").render())
             assert "Compare: unavailable" in str(app.query_one("#overview-right").render())
+
+
+async def test_reuse_tables_and_show_selected_plan_reason() -> None:
+    from unittest.mock import patch
+
+    from textual.widgets import DataTable
+
+    with Storage(":memory:") as storage:
+        load_demo_dataset(storage)
+        app = TrivyScanApp(storage, demo_mode=True, trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING))
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("2", "down")
+            table = app.query_one("#findings-table", DataTable)
+            row = table.cursor_row
+            assert row > 0
+            with patch.object(table, "clear", wraps=table.clear) as clear:
+                await pilot.press("1", "2", "space")
+                assert table.cursor_row == row
+                assert str(table.get_row_at(row)[0]) == "[x]"
+                assert app.current_plan is None
+                clear.assert_not_called()
+                await pilot.resize_terminal(80, 24)
+                await pilot.pause()
+                assert clear.called
+                assert len(table.columns) == 4
+            await pilot.press("space", "p")
+            await pilot.pause()
+            plan = app.current_plan
+            assert plan is not None and len(plan.items) > 1
+            await pilot.press("down")
+            await pilot.pause()
+            selected = app.query_one("#plan-table", DataTable).cursor_row
+            assert selected == 1
+            reason = plan.items[selected].reason
+            assert reason in str(app.query_one("#plan-status-text").render())
+            await pilot.press("enter")
+            assert isinstance(app.screen, DetailModal)
+            assert reason in str(app.screen.query_one("#modal-body").render())
+            await pilot.press("escape", "1", "3")
+            assert app.query_one("#plan-table", DataTable).cursor_row == selected
+            await pilot.press("5", "down", "b", "2")
+            await pilot.pause()
+            assert table.row_count == len(app.filtered_findings)
+            assert not app.selected_finding_ids
+            assert all(str(table.get_row_at(i)[0]) == "[ ]" for i in range(table.row_count))

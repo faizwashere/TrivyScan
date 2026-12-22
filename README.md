@@ -10,7 +10,7 @@ Independent, terminal-native CLI/TUI wrapper over an existing upstream Trivy ins
 
 ## Install on Ubuntu 24.04 LTS
 
-The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/main/apt) publishes **trivyscan 0.1.1-1** for Ubuntu 24.04 (Noble). Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
+The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/main/apt) publishes **trivyscan 0.1.2-1** for Ubuntu 24.04 (Noble). Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
 
 The package includes private Python libraries under `/usr/lib/trivyscan`. It leaves system Python libraries and existing Trivy installations alone. If you used the earlier pipx instructions, run `pipx uninstall trivyscan` first so the old command does not shadow `/usr/bin/trivyscan`.
 
@@ -58,7 +58,7 @@ sudo apt install trivyscan
 trivyscan --version
 ```
 
-The CLI reports the application version (`0.1.1`). Use `apt policy trivyscan` to see the Debian revision and package source.
+The CLI reports the application version (`0.1.2`). Use `apt policy trivyscan` to see the Debian revision and package source.
 
 ## First run
 
@@ -99,6 +99,16 @@ TrivyScan accepts up to 256 MiB of locally generated JSON and 50 MiB for manuall
 - `trivyscan compare --before <id> --after <id>` — Compare two stored reports with scope/DB provenance qualification.
 - `trivyscan history` — List stored reports and status (`COMPLETE`, `PARTIAL`, `ERROR`, `DEMO`).
 - `trivyscan report --format json|csv --output <file>` — Export sanitized local JSON or formula-safe CSV.
+
+## Select fixes in Plan
+
+Open **Plan** with **3** and press **D** for a dry-run. Press **Enter** on a row to see why it is available or blocked. A single eligible upgrade starts selected.
+
+- **Space** toggles a fix. TrivyScan marks required companion upgrades with `[+]`. Clearing a requirement also clears fixes that depend on it. Shared requirements stay selected while another selected fix needs them.
+- **Ctrl+A** selects or clears all eligible fixes in the current plan. Protected packages and dependencies outside the eligible set require manual review.
+- **A** rechecks the selected versions together and opens the approval dialog. Review the package list before approving. Related upgrades run in one APT transaction.
+
+“Awaiting vendor fix” means the report lists no fixed version. Check the vendor advisory for current availability. Use **Compare** with a comparable follow-up report to verify remediation.
 
 ## Update or remove
 

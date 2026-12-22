@@ -11,6 +11,7 @@ from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.coordinate import Coordinate
 from textual.screen import ModalScreen
 from textual.widgets import Button, DataTable, Input, Static
 
@@ -24,6 +25,7 @@ from trivyscan.models import (
     Eligibility,
     Finding,
     Plan,
+    PlanItem,
     SEVERITY_ORDER,
     ScanRun,
     ScanStatus,
@@ -37,6 +39,7 @@ from trivyscan.planner import (
     enrich_findings_with_inventory,
     validate_plan_for_approval,
 )
+from trivyscan.planner.selection import FixSelection
 from trivyscan.sanitize import sanitize_text, truncate
 from trivyscan.scanner import (
     ImportErrorDetail,
@@ -294,7 +297,7 @@ class ApprovalModal(_KeyboardModal[bool]):
         for item in self._plan.items:
             lines.append(
                 f"  - {item.package_name}: {item.installed_version} -> {item.proposed_version} "
-                f"[{item.eligibility.value}] ({truncate(item.reason, 48)})"
+                f"[{item.eligibility.value}] {item.action} ({truncate(item.reason, 48)})"
             )
         lines.append("")
         for reason in self._check.reasons:
@@ -351,6 +354,7 @@ class TrivyScanApp(App[None]):
         Binding("slash", "focus_search", "Search", show=False),
         Binding("f", "cycle_filter", "Filter", show=False),
         Binding("space", "toggle_select", "Select", show=False),
+        Binding("ctrl+a", "toggle_all_fixes", "All fixes", show=False),
         Binding("p", "open_plan_from_selection", "Plan", show=False),
         Binding("d", "run_dry_run", "Dry-run", show=False),
         Binding("a", "review_approval", "Approval", show=False),
@@ -374,6 +378,8 @@ class TrivyScanApp(App[None]):
         after_id: str | None = None,
     ) -> None:
         super().__init__()
+        # Skip animated scroll frames on remote terminals.
+        self.animation_level = "none"
         self.storage = storage
         self.inventory: InventoryAdapter = inventory if inventory is not None else InventoryAdapter()
         self.trivy_status: TrivyStatus = (
@@ -394,10 +400,12 @@ class TrivyScanApp(App[None]):
         self.search_query: str = ""
         self.search_active: bool = False
         self.current_plan: Plan | None = None
+        self.fix_selection = FixSelection()
         self._plan_simulated: bool = False
         self.current_comparison: Comparison | None = None
         self.status_message: str = ""
         self._last_scan_request: LocalScanRequest | None = None
+        self._rendered_tables: dict[str, tuple[object, bool, tuple[str | None, ...]]] = {}
         self._load_state_from_storage()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
@@ -408,6 +416,7 @@ class TrivyScanApp(App[None]):
         return True
 
     def _load_state_from_storage(self) -> None:
+        self._rendered_tables.clear()
         self.runs = self.storage.list_scans()
         if self.runs:
             run_ids = {r.id for r in self.runs}
@@ -486,6 +495,7 @@ class TrivyScanApp(App[None]):
             self.current_comparison = None
 
     def _rebuild_plan(self, *, simulate: bool = False) -> None:
+        self.fix_selection = FixSelection()
         b = self._get_run(self.baseline_id)
         if not b:
             self.current_plan = None
@@ -554,6 +564,10 @@ class TrivyScanApp(App[None]):
         self._switch_to(self.current_view)
 
     def on_resize(self) -> None:
+        # Textual updates App.size after dispatching the resize event.
+        self.call_after_refresh(self._refresh_layout)
+
+    def _refresh_layout(self) -> None:
         self._apply_responsive_layout()
         self._refresh_all()
 
@@ -671,9 +685,9 @@ class TrivyScanApp(App[None]):
                 else "←→ Views  ↑↓ Navigate  Tab Detail Scroll  Enter Details  / Search  F Filter  Space Select  P Plan  ? Help  Q Quit"
             )
         elif self.current_view == "plan":
-            hint = "←→ Views  ↑↓ Rows  D Dry-run (apt-get -s)  A Review approval  Esc Back  ? Help  Q Quit"
+            hint = "↑↓ Rows  Space Toggle  Ctrl+A All/none  Enter Details  D Dry-run  A Review  Esc Back  Q Quit"
             if narrow:
-                hint = "←→ Views  ↑↓ Rows  D Dry-run  A Approval  Esc Back  Q Quit"
+                hint = "↑↓ Rows  Space Toggle  Ctrl+A All/none  Enter Info  D Dry-run  A Review  Q Quit"
         elif self.current_view == "compare":
             hint = "←→ Views  ↑↓ Rows  Tab Pane  Enter Drilldown  B Baseline  N After  E Export  Q Quit"
             if narrow:
@@ -729,7 +743,7 @@ class TrivyScanApp(App[None]):
                 elif total == 0 and baseline.status == ScanStatus.COMPLETE:
                     fix_label = "0 findings"
                 elif self.current_plan and self._plan_simulated:
-                    elig_cnt = sum(1 for i in self.current_plan.items if i.eligibility == Eligibility.ELIGIBLE)
+                    elig_cnt = len(self.fix_selection.requires)
                     fix_label = f"{elig_cnt} eligible"
                 elif self.current_plan:
                     cand_cnt = sum(1 for i in self.current_plan.items if i.proposed_version not in ("", "-"))
@@ -793,6 +807,16 @@ class TrivyScanApp(App[None]):
                 )
             )
 
+    def _table_unchanged(self, name: str, rows: object, *roles: str | None) -> bool:
+        # Filters and data reloads replace the row collection. Identity checks
+        # avoid walking thousands of records on every tab switch.
+        previous = self._rendered_tables.get(name)
+        narrow = self._is_narrow()
+        if previous and previous[0] is rows and previous[1:] == (narrow, roles):
+            return True
+        self._rendered_tables[name] = (rows, narrow, roles)
+        return False
+
     def _render_findings(self) -> None:
         preset_label, _ = FILTER_PRESETS[self.filter_idx]
         search_label = self.search_query if self.search_query else "<all>"
@@ -805,6 +829,8 @@ class TrivyScanApp(App[None]):
         )
 
         table = self.query_one("#findings-table", DataTable)
+        if self._table_unchanged("findings", self.filtered_findings):
+            return
         prev_row = table.cursor_row if table.row_count else 0
         table.clear(columns=True)
         narrow = self._is_narrow()
@@ -888,17 +914,44 @@ class TrivyScanApp(App[None]):
         detail.update(Text("\n".join(lines)))
 
     def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        if event.data_table.id == "findings-table":
-            self._update_selected_finding_detail()
+        if event.data_table.id == "findings-table" and self.current_view == "findings":
+            if not self._is_narrow() and event.cursor_row == event.data_table.cursor_row:
+                self._update_selected_finding_detail()
+        elif event.data_table.id == "plan-table" and self.current_view == "plan":
+            if event.cursor_row == event.data_table.cursor_row:
+                self._update_plan_status()
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        if event.data_table.id in ("findings-table", "history-table", "compare-transitions"):
+        if event.data_table.id in ("findings-table", "plan-table", "history-table", "compare-transitions"):
             self.action_open_details()
+
+    def _fix_mark(self, item: PlanItem) -> Text:
+        if item.eligibility != Eligibility.ELIGIBLE or item.package_name not in self.fix_selection.requires:
+            return Text(" - ", style="#8a94a6")
+        if item.package_name in self.fix_selection.requested:
+            return Text("[x]", style="bold #7bd88f")
+        if item.package_name in self.fix_selection.selected:
+            return Text("[+]", style="bold #88c0d0")
+        return Text("[ ]")
+
+    def _fix_reason(self, item: PlanItem) -> str:
+        name = item.package_name
+        if name in self.fix_selection.blocked:
+            return self.fix_selection.blocked[name]
+        if name in self.fix_selection.selected and name not in self.fix_selection.requested:
+            parents = sorted(p for p in self.fix_selection.selected if name in self.fix_selection.requires[p])
+            return "Auto-selected for " + ", ".join(parents) + ". Clearing this also clears dependent fixes."
+        deps = self.fix_selection.requires.get(name)
+        if deps:
+            return "Requires " + ", ".join(sorted(deps)) + ". " + item.reason
+        return item.reason
 
     def _render_plan(self) -> None:
         if self.current_plan is None:
             self._rebuild_plan(simulate=False)
         p = self.current_plan
+        if self._table_unchanged("plan", p):
+            return
         header = self.query_one("#plan-header", Static)
         table = self.query_one("#plan-table", DataTable)
         status_box = self.query_one("#plan-status-text", Static)
@@ -909,22 +962,36 @@ class TrivyScanApp(App[None]):
             status_box.update(Text("No report loaded. Import a report or run demo first."))
             return
 
-        header.update(Text(f"Plan: {p.id}  |  Baseline: {p.baseline_scan_id}  |  Status: {p.status.value}"))
         if self._is_narrow():
-            table.add_columns("PACKAGE", "CUR->PROP", "ELIGIBILITY")
+            table.add_columns("SEL", "PACKAGE", "CUR->PROP", "STATUS")
         else:
-            table.add_columns("PACKAGE", "CURRENT", "PROPOSED", "ELIGIBILITY", "VULNS", "ACTION")
+            table.add_columns("SEL", "PACKAGE", "CURRENT", "PROPOSED", "STATUS", "VULNS", "ACTION")
 
+        reported_fixes = {f.id for f in self.baseline_findings if f.fixed_version}
         for item in p.items:
-            elig_txt = Text(item.eligibility.value.replace("_", " "), style=_elig_style(item.eligibility))
+            eligibility = item.eligibility
+            if item.package_name in self.fix_selection.blocked:
+                eligibility = Eligibility.REVIEW
+            label = {
+                Eligibility.ELIGIBLE: "Fix available",
+                Eligibility.REVIEW: "Manual review",
+                Eligibility.NO_FIX: (
+                    "Awaiting vendor fix"
+                    if not p.is_synthetic and reported_fixes.isdisjoint(item.finding_ids)
+                    else "No fix available"
+                ),
+            }.get(eligibility, eligibility.value)
+            elig_txt = Text(label, style=_elig_style(eligibility))
             if self._is_narrow():
                 table.add_row(
+                    self._fix_mark(item),
                     truncate(item.package_name, 18),
                     f"{truncate(item.installed_version, 8)}->{truncate(item.proposed_version, 8)}",
                     elig_txt,
                 )
             else:
                 table.add_row(
+                    self._fix_mark(item),
                     truncate(item.package_name, 22),
                     truncate(item.installed_version, 14),
                     truncate(item.proposed_version, 14),
@@ -933,16 +1000,35 @@ class TrivyScanApp(App[None]):
                     item.action,
                 )
 
+        self._update_plan_status()
+
+    def _update_plan_status(self) -> None:
+        p = self.current_plan
+        if p is None:
+            return
+        selected = len(self.fix_selection.selected)
+        total = len(self.fix_selection.requires)
+        self.query_one("#plan-header", Static).update(
+            Text(f"Plan {p.id} | {p.status.value} | {selected}/{total} fixes selected | Ctrl+A All/none")
+        )
+        idx = self.query_one("#plan-table", DataTable).cursor_row
+        reason = "No packages in this plan."
+        if 0 <= idx < len(p.items):
+            item = p.items[idx]
+            reason = f"{item.package_name}: {self._fix_reason(item)}"
+        status_box = self.query_one("#plan-status-text", Static)
         hash_short = p.plan_hash[:20] + "…"
         status_box.update(
             Text(
+                f"{reason}\n"
                 f"Simulation: {p.simulation_status}  |  Hash: {hash_short}  |  Expires: {p.expires_at}\n"
-                f"Impact: {p.simulation_summary}\n"
-                "Trivy itself is protected and excluded from all plans.  [D] Dry-run  [A] Review approval"
+                f"Impact: {p.simulation_summary}"
             )
         )
 
     def _render_compare(self) -> None:
+        if self._table_unchanged("compare", self.current_comparison):
+            return
         header = self.query_one("#compare-header", Static)
         sum_table = self.query_one("#compare-table", DataTable)
         tr_table = self.query_one("#compare-transitions", DataTable)
@@ -989,13 +1075,13 @@ class TrivyScanApp(App[None]):
         for tr in c.transitions:
             if self._is_narrow():
                 tr_table.add_row(
-                    truncate(tr.outcome.value, 18),
+                    "Verified fixed" if tr.outcome.value == "VERIFIED_REMEDIATED" else truncate(tr.outcome.value, 18),
                     truncate(tr.vulnerability_id, 16),
                     truncate(tr.package_name, 16),
                 )
             else:
                 tr_table.add_row(
-                    tr.outcome.value,
+                    "Verified fixed" if tr.outcome.value == "VERIFIED_REMEDIATED" else tr.outcome.value,
                     truncate(tr.vulnerability_id, 18),
                     truncate(tr.package_name, 18),
                     f"{tr.before_severity or '-'} {tr.before_version or ''}".strip(),
@@ -1015,6 +1101,8 @@ class TrivyScanApp(App[None]):
         )
 
     def _render_history(self) -> None:
+        if self._table_unchanged("history", self.runs, self.baseline_id, self.after_id):
+            return
         header = self.query_one("#history-header", Static)
         table = self.query_one("#history-table", DataTable)
         status_box = self.query_one("#history-status", Static)
@@ -1119,7 +1207,11 @@ class TrivyScanApp(App[None]):
                 "",
                 "Plan:",
                 "  D        Run read-only APT dry-run (`apt-get -s --only-upgrade`)",
-                "  A        Open exact plan approval review (default Cancel)",
+                "  Space    Toggle a fix and its required upgrades after dry-run",
+                "  Ctrl+A   Select all available fixes or clear all",
+                "  [x] Chosen  [+] Required companion  [ ] Available  - Unavailable",
+                "  Enter    Show the reason and related packages",
+                "  A        Review the selected upgrades (default Cancel)",
                 "",
                 "Compare / History:",
                 "  B        Set selected run as baseline (before)",
@@ -1334,7 +1426,42 @@ class TrivyScanApp(App[None]):
         self._apply_findings_filter()
         self._render_findings()
 
+    def action_toggle_all_fixes(self) -> None:
+        if self.current_view == "plan" and not isinstance(self.screen, ModalScreen):
+            self._change_fixes(all_fixes=True)
+
+    def _change_fixes(self, *, all_fixes: bool = False) -> None:
+        plan = self.current_plan
+        if plan is None or not plan.items:
+            return
+        table = self.query_one("#plan-table", DataTable)
+        choices = self.fix_selection
+        before = choices.selected.copy()
+        previous_requests = choices.requested.copy()
+        if all_fixes:
+            choices.toggle_all()
+        else:
+            choices.toggle(plan.items[table.cursor_row].package_name)
+        changed = (before ^ choices.selected) | (previous_requests ^ choices.requested)
+        for idx, item in enumerate(plan.items):
+            if item.package_name in changed:
+                table.update_cell_at(Coordinate(idx, 0), self._fix_mark(item))
+        if changed:
+            linked = len(choices.selected - choices.requested)
+            self.status_message = (
+                f"{len(choices.selected)} selected | {linked} required [+] | Ctrl+A All/none | A Review"
+            )
+        elif not self._plan_simulated:
+            self.status_message = "Press D for a dry-run before selecting fixes."
+        else:
+            self.status_message = "No selectable fix here. Press Enter for details."
+        self._update_plan_status()
+        self._render_footer()
+
     def action_toggle_select(self) -> None:
+        if self.current_view == "plan" and not isinstance(self.screen, ModalScreen):
+            self._change_fixes()
+            return
         if self._is_typing() or self.current_view != "findings":
             return
         f = self._active_finding()
@@ -1344,7 +1471,13 @@ class TrivyScanApp(App[None]):
             self.selected_finding_ids.remove(f.id)
         else:
             self.selected_finding_ids.add(f.id)
-        self._rebuild_plan(simulate=False)
+        # A changed selection invalidates any prior approval immediately.
+        self.current_plan = None
+        self.fix_selection = FixSelection()
+        self._plan_simulated = False
+        table = self.query_one("#findings-table", DataTable)
+        mark = "[x]" if f.id in self.selected_finding_ids else "[ ]"
+        table.update_cell_at(Coordinate(table.cursor_row, 0), Text(mark))
         self._render_findings()
 
     def action_open_plan_from_selection(self) -> None:
@@ -1363,16 +1496,18 @@ class TrivyScanApp(App[None]):
         if not selected:
             selected = self.baseline_findings
 
-        async def _sim_worker() -> Plan:
-            def _work() -> Plan:
+        async def _sim_worker() -> tuple[Plan, FixSelection]:
+            def _work() -> tuple[Plan, FixSelection]:
                 inv = None if b.is_synthetic else self.inventory
                 if inv is not None:
                     inv.clear_cache()
-                return build_plan(b, selected, inventory=inv, simulate=True)
+                plan = build_plan(b, selected, inventory=inv, simulate=True)
+                return plan, FixSelection.from_plan(plan, inv)
 
             return await asyncio.to_thread(_work)
 
-        def _after_sim(plan: Plan) -> None:
+        def _after_sim(result: tuple[Plan, FixSelection]) -> None:
+            plan, self.fix_selection = result
             if not plan.is_synthetic and self.storage.get_scan(plan.baseline_scan_id):
                 try:
                     self.storage.save_plan(plan)
@@ -1412,10 +1547,10 @@ class TrivyScanApp(App[None]):
             self.current_plan = plan
             self._plan_simulated = True
             self._reload_findings()
-            elig_count = sum(1 for i in plan.items if i.eligibility == Eligibility.ELIGIBLE)
+            elig_count = len(self.fix_selection.requires)
             self.status_message = (
                 f"Dry-run complete: {elig_count}/{len(plan.items)} eligible. "
-                f"{plan.simulation_status}. Zero host changes applied."
+                "Space Toggle  Ctrl+A All/none  Enter Details  A Review"
             )
             self._refresh_all()
 
@@ -1434,10 +1569,29 @@ class TrivyScanApp(App[None]):
         if self.current_plan is None:
             return
 
-        inv = None if self.current_plan.is_synthetic else self.inventory
-        check = validate_plan_for_approval(self.current_plan, inventory=inv)
-        plan_ref = self.current_plan
+        plan = self.current_plan
+        baseline = self._get_run(self.baseline_id)
+        if not self.fix_selection.selected or baseline is None:
+            if any(i.eligibility == Eligibility.ELIGIBLE for i in plan.items):
+                self.status_message = "No fixes selected. Use Space or Ctrl+A to select eligible upgrades."
+                self._render_footer()
+                return
+            self._open_approval(plan, validate_plan_for_approval(plan, inventory=self.inventory))
+            return
 
+        async def review() -> tuple[Plan, PlanApprovalCheck]:
+            return await asyncio.to_thread(
+                self.fix_selection.review, plan, baseline, self.baseline_findings, self.inventory,
+            )
+
+        def reviewed(result: tuple[Plan, PlanApprovalCheck]) -> None:
+            self._open_approval(*result)
+
+        self.push_screen(TaskLoadingModal(
+            "Checking selected upgrades", "Rechecking package versions and APT simulation.", review,
+        ), reviewed)
+
+    def _open_approval(self, plan_ref: Plan, check: PlanApprovalCheck) -> None:
         def _after_modal(approved: bool) -> None:
             now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             if not (approved and check.allowed):
@@ -1585,6 +1739,20 @@ class TrivyScanApp(App[None]):
                     ]
                 )
                 self.push_screen(DetailModal(f"Finding: {f.vulnerability_id}", body))
+        elif self.current_view == "plan" and self.current_plan is not None:
+            idx = self.query_one("#plan-table", DataTable).cursor_row
+            if 0 <= idx < len(self.current_plan.items):
+                item = self.current_plan.items[idx]
+                body = "\n".join([
+                    f"Eligibility: {item.eligibility.value}",
+                    f"Reason: {self._fix_reason(item)}",
+                    f"Evidence: {item.evidence}",
+                    f"Impact: {item.impact}",
+                    f"Installed: {item.installed_version}",
+                    f"Proposed: {item.proposed_version}",
+                    f"Action: {item.action}",
+                ])
+                self.push_screen(DetailModal(f"Plan item: {item.package_name}", body))
         elif self.current_view == "history":
             r = self._active_history_run()
             if r:

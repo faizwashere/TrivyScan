@@ -463,6 +463,7 @@ class InventoryAdapter:
         package_names: Sequence[str],
         *,
         is_protected_fn: Callable[[str], bool],
+        versions: dict[str, str] | None = None,
     ) -> AptSimulationResult:
         cleaned = sorted({p.split(":", 1)[0].strip() for p in package_names if p.strip()})
         if not cleaned:
@@ -493,6 +494,20 @@ class InventoryAdapter:
                     blocked_reasons=(f"Protected package '{pkg}' cannot be simulated or upgraded.",),
                 )
 
+        specs = cleaned
+        if versions is not None:
+            try:
+                if set(versions) != set(cleaned):
+                    raise ValueError("Package set changed")
+                for version in versions.values():
+                    parse_debian_version(version)
+            except ValueError:
+                return AptSimulationResult(
+                    ok=False, requested_packages=tuple(cleaned),
+                    blocked_reasons=("Invalid or incomplete version pins for APT dry-run.",),
+                )
+            specs = [f"{pkg}={versions[pkg]}" for pkg in cleaned]
+
         args = [
             "apt-get",
             "-s",
@@ -502,7 +517,7 @@ class InventoryAdapter:
             "--no-install-recommends",
             "install",
             "--",
-            *cleaned,
+            *specs,
         ]
         code, stdout, stderr = self._run(args)
         return parse_apt_simulation_output(

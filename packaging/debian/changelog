@@ -1,3 +1,11 @@
+trivyscan (0.1.2-1) noble; urgency=medium
+
+  * Reuse unchanged tables when switching tabs and scrolling.
+  * Show why fixes are blocked and link selections using APT dry-runs.
+  * Review only selected upgrades and apply linked versions together.
+
+ -- faizwashere <16235007+faizwashere@users.noreply.github.com>  Tue, 22 Dec 2026 16:15:00 +0800
+
 trivyscan (0.1.1-1) noble; urgency=medium
 
   * Check output size before reading. Accept local JSON output up to
