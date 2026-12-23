@@ -614,3 +614,117 @@ async def test_windows_local_scan_is_blocked_before_runner() -> None:
                 assert isinstance(app.screen, DetailModal)
                 assert "Linux only" in str(app.screen.query_one("#modal-body").render())
                 prepare.assert_not_called()
+
+
+async def test_details_show_file_locations_and_manual_remediation_commands() -> None:
+    import json
+
+    from textual.widgets import DataTable, Input
+
+    from trivyscan.inventory.linux import AptCandidate, InstalledPackage
+
+    report_bytes = json.dumps(
+        {
+            "SchemaVersion": 2,
+            "ArtifactName": "/",
+            "ArtifactType": "rootfs",
+            "Results": [
+                {
+                    "Target": "Node.js",
+                    "Class": "lang-pkgs",
+                    "Type": "node-pkg",
+                    "Vulnerabilities": [
+                        {
+                            "VulnerabilityID": "CVE-2026-9001",
+                            "PkgName": "ip-address",
+                            "InstalledVersion": "10.4.0",
+                            "FixedVersion": "10.7.4",
+                            "Severity": "MEDIUM",
+                            "PkgPath": "home/user/.vscode-server/server/node_modules/ip-address/package.json",
+                        }
+                    ],
+                },
+                {
+                    "Target": "Ubuntu 26.04",
+                    "Class": "os-pkgs",
+                    "Type": "ubuntu",
+                    "Vulnerabilities": [
+                        {
+                            "VulnerabilityID": "CVE-2026-9002",
+                            "PkgName": "systemd",
+                            "InstalledVersion": "255.4-1ubuntu8",
+                            "FixedVersion": "255.4-1ubuntu8.5",
+                            "Severity": "HIGH",
+                        },
+                        {
+                            "VulnerabilityID": "CVE-2026-9003",
+                            "PkgName": "linux-headers-6.8.0-40-generic",
+                            "InstalledVersion": "6.8.0-40.40",
+                            "FixedVersion": "6.8.0-45.45",
+                            "Severity": "CRITICAL",
+                        },
+                    ],
+                },
+            ],
+        }
+    ).encode("utf-8")
+    imp = import_trivy_bytes(report_bytes, scan_id="scan-details")
+
+    distro = DistroInfo("Linux", "ubuntu", "26.04", "resolute", "Ubuntu 26.04", True, True, True)
+    inv = InventoryAdapter(distro=distro)
+    inv._installed_cache["systemd"] = InstalledPackage("systemd", "255.4-1ubuntu8", "amd64", distro_id="ubuntu")
+    inv._candidate_cache["systemd"] = AptCandidate("systemd", "255.4-1ubuntu8", "255.4-1ubuntu8.5", "resolute-updates", True)
+    inv._installed_cache["linux-headers-6.8.0-40-generic"] = InstalledPackage(
+        "linux-headers-6.8.0-40-generic", "6.8.0-40.40", "amd64", distro_id="ubuntu"
+    )
+    inv._candidate_cache["linux-headers-6.8.0-40-generic"] = AptCandidate(
+        "linux-headers-6.8.0-40-generic", "6.8.0-40.40", "6.8.0-40.40", "", False
+    )
+
+    with Storage(":memory:") as storage:
+        storage.save_scan(imp.run, imp.findings, imp.raw_content)
+        app = TrivyScanApp(
+            storage,
+            inventory=inv,
+            initial_view="findings",
+            trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING),
+        )
+        async with app.run_test(size=(120, 40)) as pilot:
+            # Search by file location path (.vscode-server)
+            await pilot.press("slash")
+            search = app.query_one("#search-input", Input)
+            search.value = ".vscode-server"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert len(app.filtered_findings) == 1
+            detail_pane = str(app.query_one("#findings-detail-text").render())
+            assert ".vscode-server" in detail_pane
+            assert "Node.js package" in detail_pane
+
+            # Clear search and check Plan details modals
+            await pilot.press("slash")
+            search.value = ""
+            await pilot.press("enter", "3")
+            await pilot.pause()
+
+            plan_table = app.query_one("#plan-table", DataTable)
+            assert plan_table.row_count == 3
+            assert app.current_plan is not None
+            names = [i.package_name for i in app.current_plan.items]
+
+            # Inspect each item's DetailModal
+            seen_bodies: dict[str, str] = {}
+            for idx, name in enumerate(names):
+                plan_table.move_cursor(row=idx)
+                await pilot.press("enter")
+                await pilot.pause()
+                assert isinstance(app.screen, DetailModal)
+                seen_bodies[name] = str(app.screen.query_one("#modal-body").render())
+                await pilot.press("escape")
+                await pilot.pause()
+
+            assert ".vscode-server" in seen_bodies["ip-address"]
+            assert ">= 10.7.4" in seen_bodies["ip-address"]
+            assert "sudo apt update && sudo apt install --only-upgrade systemd" in seen_bodies["systemd"]
+            assert "uname -r" in seen_bodies["linux-headers-6.8.0-40-generic"]
+            assert "apt autoremove" in seen_bodies["linux-headers-6.8.0-40-generic"]

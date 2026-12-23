@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "trivyscan"
-version = "0.1.4"
+version = "0.1.5"
 description = "Local Trivy report review for Windows and Linux, with APT planning for Ubuntu and Debian."
 readme = "README.md"
 requires-python = ">=3.11"

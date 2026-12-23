@@ -23,7 +23,7 @@ from trivyscan.models import (
     ScanRun,
 )
 
-POLICY_VERSION = "rev02-conservative-2"
+POLICY_VERSION = "rev02-conservative-3"
 GROUP_UPGRADE_ACTION = "Upgrade together"
 
 # Packages explicitly protected from automatic or plan-based upgrades in MVP.
@@ -33,7 +33,13 @@ PROTECTED_PACKAGE_PREFIXES: tuple[str, ...] = (
     "linux-headers",
     "linux-modules",
     "linux-generic",
-    "linux-libc",
+    "linux-kvm",
+    "linux-aws",
+    "linux-azure",
+    "linux-gcp",
+    "linux-oem",
+    "linux-virtual",
+    "linux-lowlatency",
     "openssh",
     "sshd",
     "systemd",
@@ -69,6 +75,14 @@ RESTART_REVIEW_PREFIXES: tuple[str, ...] = (
     "libpam",
     "dbus",
     "libdbus",
+    "ca-certificates",
+)
+
+_VERSIONED_KERNEL_PREFIXES: tuple[str, ...] = (
+    "linux-image-",
+    "linux-headers-",
+    "linux-modules-",
+    "linux-tools-",
 )
 
 
@@ -79,12 +93,28 @@ class PlanApprovalCheck:
     reasons: tuple[str, ...]
 
 
+def is_trivy_package(package_name: str) -> bool:
+    """Return True if package_name refers to upstream Trivy itself."""
+    base = package_name.split(":", 1)[0].strip().lower()
+    return not base or base == "trivy" or base.startswith("trivy-")
+
+
+def is_versioned_kernel_package(package_name: str) -> bool:
+    """Return True for ABI-versioned kernel packages (e.g. linux-headers-6.8.0-45-generic)."""
+    base = package_name.split(":", 1)[0].strip().lower()
+    if not base.startswith(_VERSIONED_KERNEL_PREFIXES):
+        return False
+    for prefix in _VERSIONED_KERNEL_PREFIXES:
+        if base.startswith(prefix):
+            rest = base[len(prefix):]
+            return bool(rest and rest[0].isdigit())
+    return False
+
+
 def is_protected_package(package_name: str) -> bool:
     """Return True if a package name matches a protected system/workload component (including Trivy)."""
     base = package_name.split(":", 1)[0].strip().lower()
-    if not base:
-        return True
-    if base == "trivy" or base.startswith("trivy-"):
+    if is_trivy_package(base):
         return True
     return any(base == p or base.startswith(p + "-") or base.startswith(p) for p in PROTECTED_PACKAGE_PREFIXES)
 
@@ -227,7 +257,9 @@ def build_plan(
             [
                 g[0].package_name
                 for g in grouped.values()
-                if not is_protected_package(g[0].package_name)
+                if not is_trivy_package(g[0].package_name)
+                and ((not g[0].result_class or g[0].result_class == "os-pkgs")
+                     and (not g[0].package_type or g[0].package_type in ("debian", "ubuntu")))
             ]
         )
 
@@ -278,8 +310,8 @@ def build_plan(
             )
             continue
 
-        # 2. Protected component check (Trivy is ALWAYS protected here)
-        if is_protected_package(pkg_name):
+        # 2. Trivy itself is ALWAYS excluded regardless of ecosystem or candidate state
+        if is_trivy_package(pkg_name):
             draft_items.append(
                 {
                     "id": item_id,
@@ -291,11 +323,7 @@ def build_plan(
                     "vuln_ids": vuln_ids,
                     "highest_sev": highest_sev,
                     "elig": Eligibility.REVIEW,
-                    "reason": (
-                        "Protected systemd component. Review updates with the system administrator."
-                        if pkg_name.startswith(("systemd", "libsystemd"))
-                        else "Protected component. Automatic upgrades are disabled for this package."
-                    ),
+                    "reason": "Protected component. Trivy itself is always excluded from host remediation plans.",
                     "evidence": "Matched conservative protected-package policy.",
                     "impact": "Excluded from host remediation plans.",
                     "action": "None",
@@ -322,6 +350,35 @@ def build_plan(
                     "reason": f"Non-distro package ({res_class or 'unknown'}/{pkg_type or 'unknown'}) unsupported in MVP.",
                     "evidence": "Scanner report target class/type check.",
                     "impact": "None (requires manual application/container workflow).",
+                    "action": "None",
+                    "pre_eligible": False,
+                }
+            )
+            continue
+
+        protected_reason = (
+            "Protected systemd component. Review updates with the system administrator."
+            if pkg_name.startswith(("systemd", "libsystemd"))
+            else "Protected component. Automatic upgrades are disabled for this package."
+        )
+        is_protected = is_protected_package(pkg_name)
+
+        # Offline protected check when no live Ubuntu/Debian inventory is attached
+        if is_protected and (inventory is None or not inventory.distro.supported):
+            draft_items.append(
+                {
+                    "id": item_id,
+                    "pkg_identity": pkg_identity,
+                    "pkg_name": pkg_name,
+                    "installed": report_ver,
+                    "proposed": "-",
+                    "finding_ids": finding_ids,
+                    "vuln_ids": vuln_ids,
+                    "highest_sev": highest_sev,
+                    "elig": Eligibility.REVIEW,
+                    "reason": protected_reason,
+                    "evidence": "Matched conservative protected-package policy.",
+                    "impact": "Excluded from host remediation plans.",
                     "action": "None",
                     "pre_eligible": False,
                 }
@@ -487,46 +544,55 @@ def build_plan(
             continue
 
         cand = inventory.get_apt_candidate(inst.name)
-        if not cand.candidate_version:
-            draft_items.append(
-                {
-                    "id": item_id,
-                    "pkg_identity": canonical_id,
-                    "pkg_name": inst.name,
-                    "installed": inst.version,
-                    "proposed": "-",
-                    "finding_ids": finding_ids,
-                    "vuln_ids": vuln_ids,
-                    "highest_sev": highest_sev,
-                    "elig": Eligibility.NO_FIX,
-                    "reason": cand.reason or "No APT candidate version found.",
-                    "evidence": "apt-cache policy returned no candidate.",
-                    "impact": "None (no fix candidate available).",
-                    "action": "None",
-                    "pre_eligible": False,
-                }
-            )
-            continue
+        superseded_kernel = False
+        if is_versioned_kernel_package(inst.name) and required_fix:
+            try:
+                superseded_kernel = compare_debian_versions(required_fix, inst.version) > 0
+            except ValueError:
+                superseded_kernel = False
 
-        if not cand.trusted_origin:
-            draft_items.append(
-                {
-                    "id": item_id,
-                    "pkg_identity": canonical_id,
-                    "pkg_name": inst.name,
-                    "installed": inst.version,
-                    "proposed": cand.candidate_version,
-                    "finding_ids": finding_ids,
-                    "vuln_ids": vuln_ids,
-                    "highest_sev": highest_sev,
-                    "elig": Eligibility.REVIEW,
-                    "reason": "Candidate has no configured APT repository origin.",
-                    "evidence": cand.reason,
-                    "impact": "Blocked: untrusted/local-only package origin.",
-                    "action": "None",
-                    "pre_eligible": False,
-                }
-            )
+        if not cand.candidate_version:
+            if superseded_kernel:
+                draft_items.append(
+                    {
+                        "id": item_id,
+                        "pkg_identity": canonical_id,
+                        "pkg_name": inst.name,
+                        "installed": inst.version,
+                        "proposed": "-",
+                        "finding_ids": finding_ids,
+                        "vuln_ids": vuln_ids,
+                        "highest_sev": highest_sev,
+                        "elig": Eligibility.REVIEW,
+                        "reason": (
+                            f"Old versioned kernel package superseded by ABI >= {required_fix}; "
+                            "verify active kernel (`uname -r`) and remove unused kernels manually."
+                        ),
+                        "evidence": "No newer candidate exists in this versioned kernel ABI slot.",
+                        "impact": "Manual kernel cleanup required after reboot verification.",
+                        "action": "None",
+                        "pre_eligible": False,
+                    }
+                )
+            else:
+                draft_items.append(
+                    {
+                        "id": item_id,
+                        "pkg_identity": canonical_id,
+                        "pkg_name": inst.name,
+                        "installed": inst.version,
+                        "proposed": "-",
+                        "finding_ids": finding_ids,
+                        "vuln_ids": vuln_ids,
+                        "highest_sev": highest_sev,
+                        "elig": Eligibility.NO_FIX,
+                        "reason": cand.reason or "No APT candidate version found.",
+                        "evidence": "apt-cache policy returned no candidate.",
+                        "impact": "None (no fix candidate available).",
+                        "action": "None",
+                        "pre_eligible": False,
+                    }
+                )
             continue
 
         try:
@@ -553,27 +619,50 @@ def build_plan(
             continue
 
         if cmp_inst <= 0:
-            draft_items.append(
-                {
-                    "id": item_id,
-                    "pkg_identity": canonical_id,
-                    "pkg_name": inst.name,
-                    "installed": inst.version,
-                    "proposed": "-",
-                    "finding_ids": finding_ids,
-                    "vuln_ids": vuln_ids,
-                    "highest_sev": highest_sev,
-                    "elig": Eligibility.NO_FIX,
-                    "reason": "Installed package is already at newest configured APT candidate.",
-                    "evidence": f"Installed={inst.version}, Candidate={cand.candidate_version} ({cand.origin_summary})",
-                    "impact": "No newer trusted candidate available.",
-                    "action": "None",
-                    "pre_eligible": False,
-                }
-            )
+            if superseded_kernel:
+                draft_items.append(
+                    {
+                        "id": item_id,
+                        "pkg_identity": canonical_id,
+                        "pkg_name": inst.name,
+                        "installed": inst.version,
+                        "proposed": "-",
+                        "finding_ids": finding_ids,
+                        "vuln_ids": vuln_ids,
+                        "highest_sev": highest_sev,
+                        "elig": Eligibility.REVIEW,
+                        "reason": (
+                            f"Old versioned kernel package superseded by ABI >= {required_fix}; "
+                            "verify active kernel (`uname -r`) and remove unused kernels manually."
+                        ),
+                        "evidence": f"Installed={inst.version}; newer fixes ship in newer kernel ABI packages.",
+                        "impact": "Manual kernel cleanup required after reboot verification.",
+                        "action": "None",
+                        "pre_eligible": False,
+                    }
+                )
+            else:
+                draft_items.append(
+                    {
+                        "id": item_id,
+                        "pkg_identity": canonical_id,
+                        "pkg_name": inst.name,
+                        "installed": inst.version,
+                        "proposed": "-",
+                        "finding_ids": finding_ids,
+                        "vuln_ids": vuln_ids,
+                        "highest_sev": highest_sev,
+                        "elig": Eligibility.NO_FIX,
+                        "reason": "Installed package is already at newest configured APT candidate.",
+                        "evidence": f"Installed={inst.version}, Candidate={cand.candidate_version} ({cand.origin_summary or 'dpkg status'})",
+                        "impact": "No newer trusted candidate available.",
+                        "action": "None",
+                        "pre_eligible": False,
+                    }
+                )
             continue
 
-        if not required_fix:
+        if not cand.trusted_origin:
             draft_items.append(
                 {
                     "id": item_id,
@@ -585,16 +674,37 @@ def build_plan(
                     "vuln_ids": vuln_ids,
                     "highest_sev": highest_sev,
                     "elig": Eligibility.REVIEW,
-                    "reason": "Newer APT candidate exists, but scanner reported no FixedVersion advisory.",
-                    "evidence": f"Candidate={cand.candidate_version} ({cand.origin_summary})",
-                    "impact": "Manual vendor advisory check required.",
+                    "reason": "Candidate has no configured APT repository origin.",
+                    "evidence": cand.reason,
+                    "impact": "Blocked: untrusted/local-only package origin.",
                     "action": "None",
                     "pre_eligible": False,
                 }
             )
             continue
 
-        if compare_debian_versions(cand.candidate_version, required_fix) < 0:
+        if is_protected:
+            draft_items.append(
+                {
+                    "id": item_id,
+                    "pkg_identity": canonical_id,
+                    "pkg_name": inst.name,
+                    "installed": inst.version,
+                    "proposed": cand.candidate_version,
+                    "finding_ids": finding_ids,
+                    "vuln_ids": vuln_ids,
+                    "highest_sev": highest_sev,
+                    "elig": Eligibility.REVIEW,
+                    "reason": protected_reason,
+                    "evidence": f"Matched protected-package policy; APT candidate {cand.candidate_version} ({cand.origin_summary}).",
+                    "impact": "Excluded from automated upgrades; apply manually during maintenance window.",
+                    "action": "None",
+                    "pre_eligible": False,
+                }
+            )
+            continue
+
+        if required_fix and compare_debian_versions(cand.candidate_version, required_fix) < 0:
             draft_items.append(
                 {
                     "id": item_id,
@@ -618,26 +728,15 @@ def build_plan(
             )
             continue
 
-        if requires_restart_review(inst.name):
-            draft_items.append(
-                {
-                    "id": item_id,
-                    "pkg_identity": canonical_id,
-                    "pkg_name": inst.name,
-                    "installed": inst.version,
-                    "proposed": cand.candidate_version,
-                    "finding_ids": finding_ids,
-                    "vuln_ids": vuln_ids,
-                    "highest_sev": highest_sev,
-                    "elig": Eligibility.REVIEW,
-                    "reason": "Core runtime library/service requires maintenance-window & restart review.",
-                    "evidence": f"Candidate={cand.candidate_version} >= Fixed={required_fix} ({cand.origin_summary})",
-                    "impact": "Dependent services may require restart.",
-                    "action": "None",
-                    "pre_eligible": False,
-                }
-            )
-            continue
+        restart_sensitive = requires_restart_review(inst.name)
+        unconfirmed_advisory = not required_fix
+        pre_notes: list[str] = []
+        if unconfirmed_advisory:
+            pre_notes.append("scanner FixedVersion blank (rescan after upgrade to confirm)")
+        if restart_sensitive:
+            pre_notes.append("dependent services may require restart")
+        note_str = f" [{'; '.join(pre_notes)}]" if pre_notes else ""
+        ev_fix = f" >= Fixed={required_fix}" if required_fix else " (no scanner FixedVersion)"
 
         # Passed metadata & version checks; requires APT dry-run simulation to become ELIGIBLE.
         pre_eligible_pkgs.append(inst.name)
@@ -652,11 +751,17 @@ def build_plan(
                 "vuln_ids": vuln_ids,
                 "highest_sev": highest_sev,
                 "elig": Eligibility.REVIEW,
-                "reason": "Verified APT candidate; run [D] Dry-run simulation to confirm dependency safety.",
-                "evidence": f"Candidate={cand.candidate_version} >= Fixed={required_fix} ({cand.origin_summary})",
-                "impact": "Pending apt-get -s dry-run simulation.",
+                "reason": f"Verified APT candidate{note_str}; run [D] Dry-run simulation to confirm dependency safety.",
+                "evidence": f"Candidate={cand.candidate_version}{ev_fix} ({cand.origin_summary})",
+                "impact": (
+                    "Dependent services may require restart. Pending apt-get -s dry-run."
+                    if restart_sensitive
+                    else "Pending apt-get -s dry-run simulation."
+                ),
                 "action": "None",
                 "pre_eligible": True,
+                "restart_sensitive": restart_sensitive,
+                "unconfirmed_advisory": unconfirmed_advisory,
             }
         )
 
@@ -693,6 +798,7 @@ def build_plan(
                     f"APT dry-run (`apt-get -s --only-upgrade`): {sim.raw_summary}.{note_suffix} "
                     "No host changes applied."
                 )
+                unrequested = sorted(set(sim.upgraded_packages) - set(pre_eligible_pkgs))
                 for d in draft_items:
                     if not d["pre_eligible"]:
                         continue
@@ -703,15 +809,32 @@ def build_plan(
                             d["elig"] = Eligibility.REVIEW
                             d["reason"] = "APT dry-run versions differ from the reviewed candidate."
                             d["action"] = "None"
-                        elif sim.restart_notes:
+                        elif unrequested:
                             d["elig"] = Eligibility.REVIEW
-                            d["reason"] = "APT dry-run touched coupled/restart-sensitive packages; review required."
-                            d["impact"] = " ".join(sim.restart_notes)
+                            d["reason"] = (
+                                "APT dry-run also upgrades unselected companion package(s): "
+                                f"{', '.join(unrequested[:5])}."
+                            )
+                            d["impact"] = " ".join(sim.restart_notes) or sim.raw_summary
                             d["action"] = "None"
                         else:
                             d["elig"] = Eligibility.ELIGIBLE
-                            d["reason"] = f"Verified APT dry-run upgrade ({old_v} -> {new_v}); zero removals/new deps."
-                            d["impact"] = f"apt-get -s clean ({sim.raw_summary}). Dry-run only."
+                            caveats: list[str] = []
+                            if d.get("unconfirmed_advisory"):
+                                caveats.append("scanner FixedVersion blank — rescan after upgrade to confirm CVE status")
+                            if d.get("restart_sensitive"):
+                                caveats.append("service restart may be required after upgrade")
+                            caveat_txt = f" ({'; '.join(caveats)})" if caveats else ""
+                            d["reason"] = (
+                                f"Verified APT dry-run upgrade ({old_v} -> {new_v}); "
+                                f"zero removals/new deps{caveat_txt}."
+                            )
+                            impact_parts = [f"apt-get -s clean ({sim.raw_summary})."]
+                            if d.get("restart_sensitive"):
+                                impact_parts.append("Dependent services may require restart.")
+                            if d.get("unconfirmed_advisory"):
+                                impact_parts.append("Verify CVE resolution with a post-upgrade scan.")
+                            d["impact"] = " ".join(impact_parts)
                             d["action"] = GROUP_UPGRADE_ACTION if group_upgrades else "Dry-run verified"
                     else:
                         d["elig"] = Eligibility.REVIEW
@@ -909,7 +1032,7 @@ def validate_plan_for_approval(
         expected = {item.package_name: (item.installed_version, item.proposed_version) for item in eligible_items}
         if (
             not live_sim.ok or live_sim.simulation_digest != plan.simulation_digest
-            or live_sim.upgraded_packages != expected or live_sim.restart_notes
+            or live_sim.upgraded_packages != expected
             or live_sim.newly_installed or live_sim.removed_packages
         ):
             return PlanApprovalCheck(

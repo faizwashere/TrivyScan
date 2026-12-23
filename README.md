@@ -21,7 +21,7 @@ With `uv.exe` already on PATH, run the installer from a trusted checkout as a no
 For a local release wheel, obtain the expected SHA-256 separately from a trusted release manifest. Substitute the actual path and digest below. The installer rejects a missing or mismatched digest.
 
 ```powershell
-.\packaging\install-windows.ps1 -Artifact .\trivyscan-0.1.4-py3-none-any.whl -ExpectedSha256 '<64 hex characters>'
+.\packaging\install-windows.ps1 -Artifact .\trivyscan-0.1.5-py3-none-any.whl -ExpectedSha256 '<64 hex characters>'
 ```
 
 Use the scripts from this checkout. Older published Windows launchers may download mutable source or install additional software.
@@ -30,7 +30,7 @@ New histories use `%LOCALAPPDATA%\TrivyScan\trivyscan.db`. TrivyScan continues u
 
 ## Install on Ubuntu 24.04 LTS
 
-The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/main/apt) publishes **trivyscan 0.1.4-1** for Ubuntu 24.04 (Noble). You can also download `trivyscan_0.1.4-1_all.deb` directly from [GitHub Releases](https://github.com/faizwashere/TrivyScan/releases/latest) and install it with `sudo apt install ./trivyscan_0.1.4-1_all.deb`. Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
+The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/main/apt) publishes **trivyscan 0.1.5-1** for Ubuntu 24.04 (Noble). You can also download `trivyscan_0.1.5-1_all.deb` directly from [GitHub Releases](https://github.com/faizwashere/TrivyScan/releases/latest) and install it with `sudo apt install ./trivyscan_0.1.5-1_all.deb`. Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
 
 The package includes private Python libraries under `/usr/lib/trivyscan`. It leaves system Python libraries and existing Trivy installations alone. If you used the earlier pipx instructions, run `pipx uninstall trivyscan` first so the old command does not shadow `/usr/bin/trivyscan`.
 
@@ -96,7 +96,7 @@ sudo apt install trivyscan
 trivyscan --version
 ```
 
-The CLI reports the application version (`0.1.4`). Use `apt policy trivyscan` to see the Debian revision and package source.
+The CLI reports the application version (`0.1.5`). Use `apt policy trivyscan` to see the Debian revision and package source.
 
 ## First run
 
@@ -144,7 +144,7 @@ Raw JSON can contain sensitive paths. Reports stay in the local SQLite database 
 
 ## Select fixes in Plan
 
-Open **Plan** with **3** and press **D** for a dry-run. Press **Enter** on a row to see why it is available or blocked. A single eligible upgrade starts selected.
+Open **Plan** with **3** and press **D** for a dry-run. Press **Enter** on a row to see why it is available or blocked, affected file paths, and manual remediation commands for protected, kernel, or language packages. A single eligible upgrade starts selected.
 
 - **Space** toggles a fix. TrivyScan marks required companion upgrades with `[+]`. Clearing a requirement also clears fixes that depend on it. Shared requirements stay selected while another selected fix needs them.
 - **Ctrl+A** selects or clears all eligible fixes in the current plan. Protected packages and dependencies outside the eligible set require manual review.

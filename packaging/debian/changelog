@@ -1,3 +1,14 @@
+trivyscan (0.1.5-1) noble; urgency=medium
+
+  * Classify already-current protected packages as NO_FIX and surface pending
+    protected candidates and superseded kernel ABI cleanup guidance.
+  * Allow attended upgrades for restart-sensitive userland libraries and
+    trusted APT candidates without scanner FixedVersion, with explicit caveats.
+  * Show affected file paths and manual remediation steps in Findings and Plan
+    Details, and include file locations in Findings search.
+
+ -- faizwashere <16235007+faizwashere@users.noreply.github.com>  Wed, 23 Dec 2026 16:07:00 +0800
+
 trivyscan (0.1.4-1) noble; urgency=medium
 
   * Require persisted 12-character plan-hash approvals with 15-minute expiry.

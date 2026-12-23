@@ -476,3 +476,153 @@ def test_doctor_detects_missing_trivy_trusted_apt_candidate_without_modifying() 
     assert st.kind == TrivyStatusKind.MISSING
     assert st.trusted_candidate_available is True
     assert st.trusted_candidate_version == "0.71.2"
+
+
+def test_protected_no_fix_upgradable_kernel_restart_libs_and_blank_fixed_version() -> None:
+    from trivyscan.planner.selection import FixSelection
+
+    report_bytes = json.dumps(
+        {
+            "SchemaVersion": 2,
+            "ArtifactName": "/",
+            "ArtifactType": "rootfs",
+            "Metadata": {"OS": {"Family": "ubuntu", "Name": "26.04"}},
+            "Results": [
+                {
+                    "Target": "Ubuntu 26.04",
+                    "Class": "os-pkgs",
+                    "Type": "ubuntu",
+                    "Vulnerabilities": [
+                        {
+                            "VulnerabilityID": "CVE-2026-0001",
+                            "PkgName": "grub-efi-amd64",
+                            "InstalledVersion": "2.14-2ubuntu1",
+                            "FixedVersion": "",
+                            "Severity": "MEDIUM",
+                        },
+                        {
+                            "VulnerabilityID": "CVE-2026-0002",
+                            "PkgName": "systemd",
+                            "InstalledVersion": "255.4-1ubuntu8",
+                            "FixedVersion": "255.4-1ubuntu8.5",
+                            "Severity": "HIGH",
+                        },
+                        {
+                            "VulnerabilityID": "CVE-2026-0003",
+                            "PkgName": "linux-headers-6.8.0-40-generic",
+                            "InstalledVersion": "6.8.0-40.40",
+                            "FixedVersion": "6.8.0-45.45",
+                            "Severity": "CRITICAL",
+                        },
+                        {
+                            "VulnerabilityID": "CVE-2026-0004",
+                            "PkgName": "openssl",
+                            "InstalledVersion": "3.0.13-0ubuntu3.1",
+                            "FixedVersion": "3.0.13-0ubuntu3.4",
+                            "Severity": "HIGH",
+                        },
+                        {
+                            "VulnerabilityID": "CVE-2026-0005",
+                            "PkgName": "bpftool",
+                            "InstalledVersion": "7.7.0+7.0.0-48.48",
+                            "FixedVersion": "",
+                            "Severity": "CRITICAL",
+                        },
+                    ],
+                }
+            ],
+        }
+    ).encode("utf-8")
+    imp = import_trivy_bytes(report_bytes, scan_id="scan-2604", scanner_version="0.71.2")
+
+    distro = DistroInfo(
+        system="Linux",
+        distro_id="ubuntu",
+        version_id="26.04",
+        codename="resolute",
+        pretty_name="Ubuntu 26.04.1 LTS",
+        has_dpkg=True,
+        has_apt=True,
+        supported=True,
+    )
+    installed_map = {
+        "grub-efi-amd64": "2.14-2ubuntu1",
+        "systemd": "255.4-1ubuntu8",
+        "linux-headers-6.8.0-40-generic": "6.8.0-40.40",
+        "openssl": "3.0.13-0ubuntu3.1",
+        "bpftool": "7.7.0+7.0.0-48.48",
+    }
+    candidate_map = {
+        "grub-efi-amd64": ("2.14-2ubuntu1", True),
+        "systemd": ("255.4-1ubuntu8.5", True),
+        "linux-headers-6.8.0-40-generic": ("6.8.0-40.40", False),
+        "openssl": ("3.0.13-0ubuntu3.4", True),
+        "bpftool": ("7.7.0+7.0.0-56.56", True),
+    }
+
+    def runner(args: list[str] | tuple[str, ...]) -> tuple[int, str, str]:
+        cmd = args[0]
+        if cmd == "dpkg-query":
+            sep = args.index("--")
+            lines = []
+            for p in args[sep + 1 :]:
+                if p in installed_map:
+                    lines.append(f"install ok installed\t{p}\t{installed_map[p]}\tamd64\t{p}")
+            return (0 if lines else 1), "\n".join(lines) + ("\n" if lines else ""), ""
+        if cmd == "apt-cache":
+            sep = args.index("--")
+            blocks = []
+            for p in args[sep + 1 :]:
+                inst_v = installed_map.get(p, "(none)")
+                cand_v, trusted = candidate_map.get(p, ("(none)", False))
+                origin = (
+                    "        500 http://archive.ubuntu.com/ubuntu resolute-updates/main amd64 Packages\n"
+                    if trusted
+                    else "        100 /var/lib/dpkg/status\n"
+                )
+                blocks.append(
+                    f"{p}:\n  Installed: {inst_v}\n  Candidate: {cand_v}\n"
+                    f"  Version table:\n     {cand_v} 500\n{origin}"
+                )
+            return 0, "\n".join(blocks), ""
+        if cmd == "apt-get":
+            sep = args.index("--")
+            specs = [s.split("=", 1)[0] for s in args[sep + 1 :]]
+            inst_lines = []
+            conf_lines = []
+            for p in specs:
+                old_v = installed_map[p]
+                new_v = candidate_map[p][0]
+                inst_lines.append(f"Inst {p} [{old_v}] ({new_v} Ubuntu:26.04/resolute-updates [amd64])")
+                conf_lines.append(f"Conf {p} ({new_v} Ubuntu:26.04/resolute-updates [amd64])")
+            out = f"{len(inst_lines)} upgraded, 0 newly installed, 0 to remove and 0 not upgraded.\n"
+            out += "\n".join(inst_lines + conf_lines) + "\n"
+            return 0, out, ""
+        return 1, "", "unexpected"
+
+    inv = InventoryAdapter(distro=distro, cmd_runner=runner)
+    plan = build_plan(imp.run, imp.findings, inventory=inv, simulate=True, created_at="2026-12-23T08:00:00Z")
+    by_pkg = {i.package_name: i for i in plan.items}
+
+    # 1. Protected package already at latest candidate -> NO_FIX (not cluttering REVIEW)
+    assert by_pkg["grub-efi-amd64"].eligibility == Eligibility.NO_FIX
+    # 2. Protected package with newer candidate -> REVIEW with real proposed version
+    assert by_pkg["systemd"].eligibility == Eligibility.REVIEW
+    assert by_pkg["systemd"].proposed_version == "255.4-1ubuntu8.5"
+    # 3. Superseded versioned kernel slot -> REVIEW with kernel cleanup guidance
+    assert by_pkg["linux-headers-6.8.0-40-generic"].eligibility == Eligibility.REVIEW
+    assert "superseded" in by_pkg["linux-headers-6.8.0-40-generic"].reason.lower()
+    # 4. Restart-sensitive userland library -> ELIGIBLE with restart warning
+    assert by_pkg["openssl"].eligibility == Eligibility.ELIGIBLE
+    assert "restart" in by_pkg["openssl"].reason.lower()
+    # 5. Blank FixedVersion with newer trusted APT candidate -> ELIGIBLE with rescan caveat
+    assert by_pkg["bpftool"].eligibility == Eligibility.ELIGIBLE
+    assert "fixedversion blank" in by_pkg["bpftool"].reason.lower()
+
+    # Both openssl and bpftool can be selected and pass approval revalidation
+    choices = FixSelection.from_plan(plan, inv)
+    choices.toggle_all()
+    assert choices.selected == {"openssl", "bpftool"}
+    subset, check = choices.review(plan, imp.run, imp.findings, inv)
+    assert check.allowed is True, check.reasons
+    assert {i.package_name for i in subset.items} == {"openssl", "bpftool"}

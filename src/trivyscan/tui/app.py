@@ -204,7 +204,7 @@ class TrivyScanApp(App[None]):
             if allowed is not None and f.severity not in allowed:
                 continue
             if q:
-                haystack = f"{f.vulnerability_id} {f.package_name} {f.installed_version} {f.target} {f.title}".lower()
+                haystack = f"{f.vulnerability_id} {f.package_name} {f.installed_version} {f.target} {f.location} {f.title}".lower()
                 if q not in haystack:
                     continue
             out.append(f)

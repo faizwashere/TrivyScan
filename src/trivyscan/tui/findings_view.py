@@ -14,7 +14,8 @@ from trivyscan.models import (
     ScanStatus,
 )
 from trivyscan.planner.selection import FixSelection
-from trivyscan.sanitize import truncate
+from trivyscan.sanitize import sanitize_text, truncate
+from trivyscan.tui.details import finding_guidance
 from trivyscan.tui.presentation import (
     FILTER_PRESETS,
     _elig_style,
@@ -128,10 +129,17 @@ def _update_selected_finding_detail(self: TrivyScanApp) -> None:
         f"Verified cand: {f.verified_candidate or '-'}",
         f"Eligibility: {f.eligibility.value}",
         f"Reason: {f.eligibility_reason}",
+        f"Remediation: {finding_guidance(f)}",
         f"Target: {f.target}",
-        f"Class/Type: {f.result_class or '-'}/{f.package_type or '-'}",
-        f"Title: {f.title or '-'}",
     ]
+    if f.location:
+        lines.append(f"Location: {sanitize_text(f.location, max_length=180)}")
+    lines.extend(
+        [
+            f"Class/Type: {f.result_class or '-'}/{f.package_type or '-'}",
+            f"Title: {f.title or '-'}",
+        ]
+    )
     if f.advisory_uri:
         lines.append(f"Advisory: {f.advisory_uri}")
     detail.update(Text("\n".join(lines)))
