@@ -11,9 +11,9 @@ python3 -m venv .venv
 .venv/bin/python -m pip download --only-binary=:all: --platform any --require-hashes \
   -r packaging/ubuntu-runtime.txt --dest dist/wheels
 PYTHONPATH=src .venv/bin/python packaging/build_ubuntu.py dist/wheels --revision 1
-lintian dist/trivyscan_0.1.3-1_all.deb
-dpkg-deb --info dist/trivyscan_0.1.3-1_all.deb
-dpkg-deb --contents dist/trivyscan_0.1.3-1_all.deb
+lintian dist/trivyscan_0.1.4-1_all.deb
+dpkg-deb --info dist/trivyscan_0.1.4-1_all.deb
+dpkg-deb --contents dist/trivyscan_0.1.4-1_all.deb
 ```
 
 Only the download step needs network access. The Ubuntu build uses private, hash-pinned Python wheels because Noble's Textual and Typer packages are too old. Keep their license files. Review and refresh the pins when updating dependencies. Rebuild and release to ship library fixes. The alternative `stage_deb.py` builder depends on system Python packages and is unsuitable for stock Noble.

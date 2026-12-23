@@ -1,3 +1,11 @@
+trivyscan (0.1.4-1) noble; urgency=medium
+
+  * Require persisted 12-character plan-hash approvals with 15-minute expiry.
+  * Add append-only SQLite v3 audit guards and raw report pruning (`trivyscan prune`).
+  * Modularize Textual TUI views/workflows and tighten local-only Windows setup.
+
+ -- faizwashere <16235007+faizwashere@users.noreply.github.com>  Wed, 23 Dec 2026 15:30:00 +0800
+
 trivyscan (0.1.3-1) noble; urgency=medium
 
   * Add native Windows report review, doctor checks, and local history storage.

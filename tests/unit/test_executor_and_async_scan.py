@@ -13,7 +13,9 @@ from trivyscan.compare import compare_scans
 from trivyscan.executor import (
     ExecutionBlockedError,
     build_narrow_apt_install_command,
+    confirmation_code,
     execute_approved_plan,
+    record_plan_approval,
 )
 from trivyscan.inventory import DistroInfo, InventoryAdapter
 from trivyscan.inventory.linux import parse_multi_apt_cache_policy
@@ -284,16 +286,20 @@ def test_executor_command_safety_early_halt_and_verified_remediated_loop() -> No
         )
         assert len([i for i in plan.items if i.eligibility == Eligibility.ELIGIBLE]) == 2
 
-        # Wrong approval hash -> blocked!
+        # Unapproved plan, wrong confirmation code -> blocked before any command runs.
+        never_run = lambda _args: pytest.fail("apt must not run without approval")  # noqa: E731
         with pytest.raises(ExecutionBlockedError):
             execute_approved_plan(
-                plan,
-                approval_hash_confirmed="wrong-hash",
-                inventory=inv,
-                storage=storage,
-                which_fn=lambda _: "/usr/bin/sudo",
-                now_iso="2026-12-22T10:06:00Z",
+                plan.id, inventory=inv, storage=storage, priv_runner=never_run,
+                which_fn=lambda _: "/usr/bin/sudo", now_iso="2026-12-22T10:06:00Z",
             )
+        with pytest.raises(ExecutionBlockedError):
+            record_plan_approval(
+                plan, storage=storage, typed_confirmation="wrong-hash", now_iso="2026-12-22T10:06:00Z",
+            )
+        record_plan_approval(
+            plan, storage=storage, typed_confirmation=confirmation_code(plan), now_iso="2026-12-22T10:06:00Z",
+        )
 
         # Simulate libexpat1 succeeding (first item alphabetically) and zlib1g failing -> must halt early!
         def mock_priv_runner(cmd_args: Sequence[str]) -> int:
@@ -304,8 +310,7 @@ def test_executor_command_safety_early_halt_and_verified_remediated_loop() -> No
             return 100  # apt failure on second item
 
         rep = execute_approved_plan(
-            plan,
-            approval_hash_confirmed=plan.plan_hash,
+            plan.id,
             inventory=inv,
             storage=storage,
             priv_runner=mock_priv_runner,
@@ -384,7 +389,9 @@ async def test_tui_live_scan_loading_screen_and_ingest(tmp_path: Path) -> None:
 
     trivy_ok = TrivyStatus(kind=TrivyStatusKind.INSTALLED, version="0.71.2", executable_path="/usr/bin/trivy")
     with Storage(":memory:") as storage:
-        app = TrivyScanApp(storage, trivy_status=trivy_ok, async_scan_runner=gated_async_runner, demo_mode=True)
+        inventory = InventoryAdapter(distro=DistroInfo("Linux", "ubuntu", "24.04", "noble", "Ubuntu", True, True, True))
+        app = TrivyScanApp(storage, inventory=inventory, trivy_status=trivy_ok,
+                           async_scan_runner=gated_async_runner, demo_mode=True)
         async with app.run_test(size=(120, 40)) as pilot:
             req = LocalScanRequest(
                 mode="filesystem",

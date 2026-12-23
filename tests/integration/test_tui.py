@@ -3,7 +3,13 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
+from unittest.mock import patch
+
+from textual.widgets import Input
+
+from trivyscan.executor import ExecutionReport, confirmation_code
 
 from textual.containers import VerticalScroll
 
@@ -14,7 +20,12 @@ from trivyscan.scanner import import_trivy_bytes
 from trivyscan.storage import Storage
 from trivyscan.tui import TrivyScanApp
 from trivyscan.tui.app import ApprovalModal, DetailModal, ImportModal
-from trivyscan.tui.scan_modal import ScanModal, ScanModalSelection, ScanOptionsChecklist, YaziDirectoryPicker
+from trivyscan.tui.scan_modal import (
+    ScanModal,
+    ScanModalSelection,
+    ScanOptionsChecklist,
+    YaziDirectoryPicker,
+)
 
 
 async def test_tui_navigation_and_keyboard_wide_and_narrow() -> None:
@@ -22,7 +33,9 @@ async def test_tui_navigation_and_keyboard_wide_and_narrow() -> None:
         load_demo_dataset(storage)
         app = TrivyScanApp(
             storage,
-            trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING, message="Trivy missing"),
+            trivy_status=TrivyStatus(
+                kind=TrivyStatusKind.MISSING, message="Trivy missing"
+            ),
             demo_mode=True,
         )
         async with app.run_test(size=(120, 40)) as pilot:
@@ -118,7 +131,9 @@ async def test_tui_navigation_and_keyboard_wide_and_narrow() -> None:
         # Narrow 80x24 layout collapses detail pane + verifies Up/Down keyboard scrolling inside Help modal
         narrow_app = TrivyScanApp(
             storage,
-            trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING, message="Trivy missing"),
+            trivy_status=TrivyStatus(
+                kind=TrivyStatusKind.MISSING, message="Trivy missing"
+            ),
             demo_mode=True,
         )
         async with narrow_app.run_test(size=(80, 24)) as pilot:
@@ -148,7 +163,7 @@ async def test_tui_navigation_and_keyboard_wide_and_narrow() -> None:
             assert str(tiny_app.query_one("#size-warning").styles.display) == "block"
 
 
-async def test_tui_modal_left_right_button_selection_and_up_down() -> None:
+async def test_tui_modal_navigation_and_hash_bound_approval() -> None:
     distro = DistroInfo(
         system="Linux",
         distro_id="ubuntu",
@@ -162,7 +177,11 @@ async def test_tui_modal_left_right_button_selection_and_up_down() -> None:
 
     def mock_cmd(args: list[str] | tuple[str, ...]) -> tuple[int, str, str]:
         if args[0] == "dpkg-query":
-            return 0, "install ok installed\tlibexpat1\t2.6.1-2build1\tamd64\texpat\n", ""
+            return (
+                0,
+                "install ok installed\tlibexpat1\t2.6.1-2build1\tamd64\texpat\n",
+                "",
+            )
         if args[0] == "apt-cache":
             return (
                 0,
@@ -206,7 +225,9 @@ async def test_tui_modal_left_right_button_selection_and_up_down() -> None:
     ).encode("utf-8")
 
     with Storage(":memory:") as storage:
-        imp = import_trivy_bytes(report_bytes, scan_id="ub-scan-1", scanner_version="0.71.2")
+        imp = import_trivy_bytes(
+            report_bytes, scan_id="ub-scan-1", scanner_version="0.71.2"
+        )
         storage.save_scan(imp.run, imp.findings, imp.raw_content)
 
         app = TrivyScanApp(
@@ -264,7 +285,10 @@ async def test_tui_modal_left_right_button_selection_and_up_down() -> None:
             await pilot.press("d")
             for _ in range(10):
                 await pilot.pause()
-                if app.current_plan is not None and app.current_plan.items[0].eligibility == Eligibility.ELIGIBLE:
+                if (
+                    app.current_plan is not None
+                    and app.current_plan.items[0].eligibility == Eligibility.ELIGIBLE
+                ):
                     break
             assert app.current_plan is not None
             assert app.current_plan.items[0].eligibility == Eligibility.ELIGIBLE
@@ -286,6 +310,72 @@ async def test_tui_modal_left_right_button_selection_and_up_down() -> None:
             await pilot.press("escape")
             await pilot.pause()
 
+            cancelled_plan = app.current_plan
+            assert cancelled_plan is not None
+            cancelled = storage.get_latest_approval(cancelled_plan.id)
+            assert cancelled is not None and cancelled.decision == "CANCELLED"
+
+            with patch("trivyscan.tui.plan_workflow.execute_approved_plan") as execute:
+                await pilot.press("a")
+                await pilot.pause()
+                assert isinstance(app.screen, ApprovalModal)
+                modal = app.screen
+                assert modal.focused is not None and modal.focused.id == "btn-cancel"
+                # Moving to Approve and pressing Enter cannot reuse the opening key as consent.
+                await pilot.press("right", "enter")
+                assert app.screen is modal
+                assert "does not match" in str(
+                    modal.query_one("#approval-error").render()
+                )
+                execute.assert_not_called()
+                assert storage.get_latest_approval(cancelled_plan.id) == cancelled
+
+                field = modal.query_one("#approval-code-input", Input)
+                field.value = "wrong-code"
+                await pilot.press("enter")
+                assert app.screen is modal
+                execute.assert_not_called()
+
+                def inspect_approved_plan(
+                    plan_id: str, **kwargs: object
+                ) -> ExecutionReport:
+                    stored = storage.get_plan(plan_id)
+                    approval = storage.get_latest_approval(plan_id)
+                    assert stored is not None and approval is not None
+                    assert (
+                        stored.plan_hash
+                        == approval.plan_hash
+                        == cancelled_plan.plan_hash
+                    )
+                    assert approval.decision == "APPROVED"
+                    assert kwargs["inventory"] is inv
+                    assert kwargs["storage"] is storage
+                    return ExecutionReport(
+                        plan_id, 0, 0, 0, False, (), "Mock execution complete"
+                    )
+
+                execute.side_effect = inspect_approved_plan
+                # Inject a runner so the test never suspends the terminal or asks for OS authorization.
+                app._priv_runner = lambda _args: 0
+                field.value = confirmation_code(cancelled_plan)
+                await pilot.press("enter")
+                await pilot.pause()
+                execute.assert_called_once()
+                assert not isinstance(app.screen, ApprovalModal)
+                assert app.status_message == "Mock execution complete"
+
+                await pilot.press("a")
+                await pilot.pause()
+                assert isinstance(app.screen, ApprovalModal)
+                with patch(
+                    "trivyscan.tui.plan_workflow.record_plan_decision",
+                    side_effect=sqlite3.OperationalError("database locked"),
+                ):
+                    await pilot.press("escape")
+                    await pilot.pause()
+                assert "Could not record cancellation" in app.status_message
+                assert execute.call_count == 1
+
 
 async def test_scan_modal_checklist_and_yazi_directory_picker(tmp_path: Path) -> None:
     (tmp_path / "alpha" / "nested").mkdir(parents=True)
@@ -294,7 +384,11 @@ async def test_scan_modal_checklist_and_yazi_directory_picker(tmp_path: Path) ->
     (tmp_path / "alpha" / "readme.txt").write_text("hi", encoding="utf-8")
 
     results: list[ScanModalSelection | None] = []
-    trivy_ok = TrivyStatus(kind=TrivyStatusKind.INSTALLED, version="0.71.2", executable_path="/usr/bin/trivy")
+    trivy_ok = TrivyStatus(
+        kind=TrivyStatusKind.INSTALLED,
+        version="0.71.2",
+        executable_path="/usr/bin/trivy",
+    )
 
     with Storage(":memory:") as storage:
         app = TrivyScanApp(storage, trivy_status=trivy_ok)
@@ -425,16 +519,27 @@ async def test_error_overview_does_not_show_zero_findings() -> None:
         sample = storage.get_scan("demo-before")
         assert sample is not None
         failed = replace(
-            sample, id="err-example", status=ScanStatus.ERROR, is_synthetic=False,
-            source="scan", finding_count=0, unique_vuln_count=0, error_detail="Report too large",
+            sample,
+            id="err-example",
+            status=ScanStatus.ERROR,
+            is_synthetic=False,
+            source="scan",
+            finding_count=0,
+            unique_vuln_count=0,
+            error_detail="Report too large",
         )
         storage.save_scan(failed, (), b"{}")
-        app = TrivyScanApp(storage, baseline_id=failed.id,
-                           trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING))
+        app = TrivyScanApp(
+            storage,
+            baseline_id=failed.id,
+            trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING),
+        )
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
             assert "Unique CVEs: N/A" in str(app.query_one("#overview-left").render())
-            assert "Compare: unavailable" in str(app.query_one("#overview-right").render())
+            assert "Compare: unavailable" in str(
+                app.query_one("#overview-right").render()
+            )
 
 
 async def test_reuse_tables_and_show_selected_plan_reason() -> None:
@@ -444,7 +549,11 @@ async def test_reuse_tables_and_show_selected_plan_reason() -> None:
 
     with Storage(":memory:") as storage:
         load_demo_dataset(storage)
-        app = TrivyScanApp(storage, demo_mode=True, trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING))
+        app = TrivyScanApp(
+            storage,
+            demo_mode=True,
+            trivy_status=TrivyStatus(kind=TrivyStatusKind.MISSING),
+        )
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.press("2", "down")
             table = app.query_one("#findings-table", DataTable)
@@ -479,4 +588,29 @@ async def test_reuse_tables_and_show_selected_plan_reason() -> None:
             await pilot.pause()
             assert table.row_count == len(app.filtered_findings)
             assert not app.selected_finding_ids
-            assert all(str(table.get_row_at(i)[0]) == "[ ]" for i in range(table.row_count))
+            assert all(
+                str(table.get_row_at(i)[0]) == "[ ]" for i in range(table.row_count)
+            )
+
+
+async def test_windows_local_scan_is_blocked_before_runner() -> None:
+    distro = DistroInfo(
+        system="Windows",
+        distro_id="",
+        version_id="",
+        codename="",
+        pretty_name="Windows",
+        has_dpkg=False,
+        has_apt=False,
+        supported=False,
+    )
+    inventory = InventoryAdapter(distro=distro)
+    status = TrivyStatus(kind=TrivyStatusKind.INSTALLED, version="0.71.2")
+    with Storage(":memory:") as storage:
+        app = TrivyScanApp(storage, inventory=inventory, trivy_status=status)
+        async with app.run_test(size=(120, 40)) as pilot:
+            with patch("trivyscan.tui.scan_workflow.prepare_local_scan") as prepare:
+                await pilot.press("s")
+                assert isinstance(app.screen, DetailModal)
+                assert "Linux only" in str(app.screen.query_one("#modal-body").render())
+                prepare.assert_not_called()

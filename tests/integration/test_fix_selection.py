@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from trivyscan.executor import confirmation_code, record_plan_approval
 from trivyscan.executor.apt_executor import execute_approved_plan
 from trivyscan.inventory.linux import AptCandidate, AptSimulationResult, DistroInfo, InstalledPackage, InventoryAdapter
 from trivyscan.models import Eligibility, PlanStatus, TrivyStatus, TrivyStatusKind
@@ -167,8 +168,9 @@ def test_grouped_execution_is_one_pinned_transaction(exit_code):
     with Storage(":memory:") as storage:
         storage.save_scan(report.run, findings, report.raw_content)
         storage.save_plan(parent)
+        record_plan_approval(plan, storage=storage, typed_confirmation=confirmation_code(plan))
         result = execute_approved_plan(
-            plan, approval_hash_confirmed=plan.plan_hash, storage=storage, inventory=inventory,
+            plan.id, storage=storage, inventory=inventory,
             priv_runner=run, which_fn=lambda _: "/usr/bin/sudo",
         )
     assert len(calls) == 1
@@ -209,3 +211,31 @@ def test_changed_candidate_in_simulation_never_becomes_selectable():
     alpha = next(i for i in plan.items if i.package_name == "alpha")
     assert alpha.eligibility == Eligibility.REVIEW
     assert "alpha" not in FixSelection.from_plan(plan, inventory).requires
+
+
+@pytest.mark.parametrize("approve", [False, True])
+def test_cli_records_review_before_execution(tmp_path, monkeypatch, approve):
+    from typer.testing import CliRunner
+
+    from trivyscan import cli
+
+    report, findings, inventory = sample()
+    db = tmp_path / "review.db"
+    with Storage(db) as storage:
+        storage.save_scan(report.run, findings, report.raw_content)
+    monkeypatch.setattr(cli, "InventoryAdapter", lambda: inventory)
+    plan = build_plan(report.run, findings, inventory=inventory, simulate=True)
+
+    def execute(plan_id, *, inventory, storage):
+        assert storage.get_plan(plan_id).plan_hash == plan.plan_hash
+        assert storage.get_latest_approval(plan_id).decision == "APPROVED"
+        return Mock(summary="Executed", failed_count=0, halted_early=False)
+
+    runner = Mock(side_effect=execute)
+    monkeypatch.setattr(cli, "execute_approved_plan", runner)
+    typed = confirmation_code(plan) if approve else plan.id
+    result = CliRunner().invoke(cli.app, ["fix", "--interactive", "--db", str(db)], input=typed + "\n")
+    assert result.exit_code == (0 if approve else 3), (result.output, result.exception)
+    assert runner.call_count == int(approve)
+    with Storage(db) as storage:
+        assert storage.get_latest_approval(plan.id).decision == ("APPROVED" if approve else "CANCELLED")

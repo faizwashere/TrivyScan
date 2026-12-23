@@ -2,31 +2,29 @@
 
 from __future__ import annotations
 
-import getpass
 import hashlib
 import os
 import shutil
+import sqlite3
 import subprocess
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Callable, Sequence
 
+from trivyscan.executor.approval import require_valid_approval, utc_now_iso
+from trivyscan.executor.errors import ExecutionBlockedError
 from trivyscan.inventory.linux import (
     InventoryAdapter,
     compare_debian_versions,
     is_valid_debian_package_name,
     parse_debian_version,
 )
-from trivyscan.models import Approval, Eligibility, Plan, PlanItem, RemediationAction
+from trivyscan.models import Eligibility, PlanItem, RemediationAction
 from trivyscan.planner.policy import GROUP_UPGRADE_ACTION, is_protected_package, validate_plan_for_approval
 from trivyscan.sanitize import sanitize_text
-from trivyscan.storage.db import Storage
+from trivyscan.storage.db import PlanConflictError, Storage
 
 PrivCmdRunner = Callable[[Sequence[str]], int]
-
-
-class ExecutionBlockedError(RuntimeError):
-    """Raised when pre-flight revalidation or authorization fails before package changes."""
+Clock = Callable[[], str]
 
 
 @dataclass(frozen=True)
@@ -38,17 +36,6 @@ class ExecutionReport:
     halted_early: bool
     actions: tuple[RemediationAction, ...]
     summary: str
-
-
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _operator_id() -> str:
-    try:
-        return sanitize_text(getpass.getuser(), max_length=64) or "local-operator"
-    except Exception:
-        return "local-operator"
 
 
 def build_narrow_apt_install_command(item: PlanItem, *, sudo_path: str = "/usr/bin/sudo") -> list[str]:
@@ -107,24 +94,48 @@ def _default_priv_runner(args: Sequence[str]) -> int:
     return proc.returncode
 
 
+def _audit_action(storage: Storage, action: RemediationAction) -> None:
+    try:
+        storage.save_remediation_action(action)
+    except sqlite3.Error as exc:
+        # Package state may already have changed; surface the audit failure instead of hiding it.
+        raise ExecutionBlockedError(
+            f"Could not record audit for {action.package_name} ({action.result}): {exc}. "
+            "Inspect host package state manually."
+        ) from exc
+
+
 def execute_approved_plan(
-    plan: Plan,
+    plan_id: str,
     *,
-    approval_hash_confirmed: str,
     inventory: InventoryAdapter,
     storage: Storage,
     priv_runner: PrivCmdRunner = _default_priv_runner,
     which_fn: Callable[[str], str | None] = shutil.which,
     now_iso: str | None = None,
+    clock: Clock | None = None,
 ) -> ExecutionReport:
-    """Revalidate all safety gates and apply only the approved upgrades.
+    """Run a stored plan that has a fresh, recorded approval for its exact hash.
 
-    Stops immediately on the first failed or unexpected package change and records full SQLite audit.
+    The plan is loaded from storage (never taken from the caller), its approval is
+    checked, every live safety gate is revalidated, and execution stops on the first
+    failed or unverified package change. Every timestamp comes from one clock.
     """
-    if approval_hash_confirmed != plan.plan_hash:
-        raise ExecutionBlockedError("Explicit approval hash does not match current plan hash.")
+    tick = clock or (utc_now_iso if now_iso is None else lambda: now_iso)
+    try:
+        plan = storage.get_plan(plan_id)
+        if plan is None:
+            raise ExecutionBlockedError(f"Plan {sanitize_text(plan_id)} is not stored. Review and approve it first.")
+        approval = storage.get_latest_approval(plan.id)
+        require_valid_approval(plan, approval, now_iso=tick())
+        if storage.has_remediation_actions(plan.id):
+            raise ExecutionBlockedError("This plan has already been executed. Rescan and build a new plan.")
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        raise ExecutionBlockedError("Could not read the stored plan and approval.") from exc
+    if inventory.distro.system != "Linux":
+        raise ExecutionBlockedError("Package changes are only supported on Ubuntu or Debian hosts.")
 
-    check = validate_plan_for_approval(plan, inventory=inventory, now_iso=now_iso)
+    check = validate_plan_for_approval(plan, inventory=inventory, now_iso=tick())
     if not check.allowed:
         raise ExecutionBlockedError(
             f"Plan revalidation failed ({check.status.value}): {'; '.join(check.reasons)}"
@@ -150,20 +161,14 @@ def execute_approved_plan(
     if grouped and not all(item.action == GROUP_UPGRADE_ACTION for item in eligible_items):
         raise ExecutionBlockedError("Inconsistent transaction grouping. Rebuild the plan.")
 
-    approved_at = now_iso or _now_iso()
+    started_at = tick()
+    approval = require_valid_approval(plan, approval, now_iso=started_at)
+    if started_at >= plan.expires_at:
+        raise ExecutionBlockedError("Plan expired during revalidation.")
     try:
-        storage.save_plan(plan)
-    except Exception:
-        pass
-    storage.save_approval(
-        Approval(
-            plan_id=plan.id,
-            plan_hash=plan.plan_hash,
-            approved_at=approved_at,
-            operator_local_identifier=_operator_id(),
-            decision="APPROVED",
-        )
-    )
+        storage.claim_execution(plan, approval, started_at)
+    except (PlanConflictError, sqlite3.Error, ValueError, TypeError) as exc:
+        raise ExecutionBlockedError(f"Could not record execution start; no packages changed: {exc}") from exc
 
     actions: list[RemediationAction] = []
     completed = 0
@@ -176,19 +181,19 @@ def execute_approved_plan(
         if item.eligibility != Eligibility.ELIGIBLE:
             skipped += 1
             act = RemediationAction(
-                id=hashlib.sha256(f"{plan.id}:{item.id}:skip".encode("utf-8")).hexdigest()[:16],
+                id=hashlib.sha256(f"{plan.id}:{item.id}:skip".encode()).hexdigest()[:16],
                 plan_id=plan.id,
                 plan_item_id=item.id,
                 package_name=item.package_name,
-                started_at=approved_at,
-                finished_at=approved_at,
+                started_at=started_at,
+                finished_at=started_at,
                 exit_status=0,
                 result="SKIPPED",
                 before_version=item.installed_version,
                 after_version=item.installed_version,
                 notes=f"Not eligible ({item.eligibility.value})",
             )
-            storage.save_remediation_action(act)
+            _audit_action(storage, act)
             actions.append(act)
 
     # Grouped plans were simulated as one set. Every argument is a validated
@@ -196,9 +201,9 @@ def execute_approved_plan(
     batches = [commands] if grouped else [[entry] for entry in commands]
     for batch in batches:
         cmd_args = batch[0][1][:-1] + [cmd[-1] for _, cmd in batch]
-        started = _now_iso()
+        started = tick()
         exit_code = priv_runner(cmd_args)
-        finished = _now_iso()
+        finished = tick()
         inventory.clear_cache()
         for item, _ in batch:
             post_pkg = inventory.get_installed_package(item.package_name)
@@ -221,7 +226,7 @@ def execute_approved_plan(
                     "Inspect host package state manually before replanning."
                 )
             act = RemediationAction(
-                id=hashlib.sha256(f"{plan.id}:{item.id}:{finished}".encode("utf-8")).hexdigest()[:16],
+                id=hashlib.sha256(f"{plan.id}:{item.id}:run".encode()).hexdigest()[:16],
                 plan_id=plan.id,
                 plan_item_id=item.id,
                 package_name=item.package_name,
@@ -233,7 +238,7 @@ def execute_approved_plan(
                 after_version=after_ver,
                 notes=sanitize_text(note, max_length=280),
             )
-            storage.save_remediation_action(act)
+            _audit_action(storage, act)
             actions.append(act)
 
         if halted_early:
@@ -242,7 +247,7 @@ def execute_approved_plan(
             for rem_item, _ in commands[completed + failed:]:
                 skipped += 1
                 skip_act = RemediationAction(
-                    id=hashlib.sha256(f"{plan.id}:{rem_item.id}:halted".encode("utf-8")).hexdigest()[:16],
+                    id=hashlib.sha256(f"{plan.id}:{rem_item.id}:halted".encode()).hexdigest()[:16],
                     plan_id=plan.id,
                     plan_item_id=rem_item.id,
                     package_name=rem_item.package_name,
@@ -254,7 +259,7 @@ def execute_approved_plan(
                     after_version=rem_item.installed_version,
                     notes="Halted after previous action failed.",
                 )
-                storage.save_remediation_action(skip_act)
+                _audit_action(storage, skip_act)
                 actions.append(skip_act)
             break
 

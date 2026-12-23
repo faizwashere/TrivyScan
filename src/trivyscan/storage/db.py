@@ -22,7 +22,31 @@ from trivyscan.models import (
     Severity,
 )
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+
+# Evidence of approvals and host changes must outlive any plan or scan cleanup.
+APPEND_ONLY_TABLES = ("audit_events", "plan_approvals", "remediation_actions")
+
+
+class PlanConflictError(RuntimeError):
+    """Raised when a stored plan with the same id has different reviewed contents."""
+
+
+def _append_only_triggers() -> list[str]:
+    stmts: list[str] = []
+    for table in APPEND_ONLY_TABLES:
+        for op in ("UPDATE", "DELETE"):
+            stmts.append(
+                f"""
+                CREATE TRIGGER IF NOT EXISTS {table}_no_{op.lower()}
+                BEFORE {op} ON {table}
+                BEGIN
+                    SELECT RAISE(ABORT, '{table} is append-only');
+                END;
+                """
+            )
+    return stmts
+
 
 _MIGRATIONS: dict[int, list[str]] = {
     1: [
@@ -173,6 +197,62 @@ _MIGRATIONS: dict[int, list[str]] = {
             ON remediation_actions (package_name, result);
         """,
     ],
+    3: [
+        # Rebuild evidence tables so deleting a plan can never cascade into them.
+        """
+        CREATE TABLE plan_approvals_v3 (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            plan_id TEXT NOT NULL,
+            plan_hash TEXT NOT NULL,
+            approved_at TEXT NOT NULL,
+            operator_local_identifier TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            FOREIGN KEY (plan_id) REFERENCES plans (id) ON DELETE RESTRICT
+        );
+        """,
+        """
+        INSERT INTO plan_approvals_v3
+            (id, plan_id, plan_hash, approved_at, operator_local_identifier, decision)
+        SELECT id, plan_id, plan_hash, approved_at, operator_local_identifier, decision
+        FROM plan_approvals ORDER BY id;
+        """,
+        "DROP TABLE plan_approvals;",
+        "ALTER TABLE plan_approvals_v3 RENAME TO plan_approvals;",
+        """
+        CREATE TABLE remediation_actions_v3 (
+            id TEXT PRIMARY KEY,
+            plan_id TEXT NOT NULL,
+            plan_item_id TEXT NOT NULL,
+            package_name TEXT NOT NULL,
+            started_at TEXT NOT NULL,
+            finished_at TEXT NOT NULL,
+            exit_status INTEGER NOT NULL,
+            result TEXT NOT NULL,
+            before_version TEXT NOT NULL,
+            after_version TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            FOREIGN KEY (plan_id) REFERENCES plans (id) ON DELETE RESTRICT
+        );
+        """,
+        """
+        INSERT INTO remediation_actions_v3 SELECT
+            id, plan_id, plan_item_id, package_name, started_at, finished_at,
+            exit_status, result, before_version, after_version, notes
+        FROM remediation_actions ORDER BY rowid;
+        """,
+        "DROP TABLE remediation_actions;",
+        "ALTER TABLE remediation_actions_v3 RENAME TO remediation_actions;",
+        """
+        CREATE INDEX IF NOT EXISTS idx_remediation_actions_pkg
+            ON remediation_actions (package_name, result);
+        """,
+        """
+        CREATE INDEX IF NOT EXISTS idx_remediation_actions_plan
+            ON remediation_actions (plan_id);
+        """,
+        "ALTER TABLE raw_reports ADD COLUMN pruned_at TEXT NOT NULL DEFAULT '';",
+        *_append_only_triggers(),
+    ],
 }
 
 
@@ -204,6 +284,7 @@ class Storage:
         self._conn = sqlite3.connect(self.db_path)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON;")
+        self._conn.execute("PRAGMA recursive_triggers = ON;")  # Enforce delete guards on REPLACE.
         self._conn.execute("PRAGMA journal_mode = WAL;") if self.db_path != ":memory:" else None
         self.migrate()
 
@@ -217,7 +298,10 @@ class Storage:
         self.close()
 
     def migrate(self) -> int:
+        # One explicit transaction so a failed migration never leaves a half-built schema.
         with self._conn:
+            if not self._conn.in_transaction:
+                self._conn.execute("BEGIN")
             self._conn.execute(
                 "CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);"
             )
@@ -253,8 +337,11 @@ class Storage:
         with self._conn:
             self._conn.execute(
                 """
-                INSERT OR IGNORE INTO raw_reports (digest, content, size_bytes, imported_at)
+                INSERT INTO raw_reports (digest, content, size_bytes, imported_at)
                 VALUES (?, ?, ?, ?)
+                ON CONFLICT(digest) DO UPDATE SET content = excluded.content,
+                    imported_at = excluded.imported_at, pruned_at = ''
+                WHERE raw_reports.pruned_at != ''
                 """,
                 (run.input_digest, raw_content, len(raw_content), run.finished_at),
             )
@@ -369,11 +456,50 @@ class Storage:
 
     def get_raw_report(self, digest: str) -> bytes | None:
         row = self._conn.execute(
-            "SELECT content FROM raw_reports WHERE digest = ?", (digest,)
+            "SELECT content, pruned_at FROM raw_reports WHERE digest = ?", (digest,)
         ).fetchone()
-        return bytes(row["content"]) if row else None
+        if row is None or row["pruned_at"]:
+            return None
+        return bytes(row["content"])
 
     def save_plan(self, plan: Plan) -> None:
+        """Store a plan. Re-saving identical reviewed contents only refreshes its timestamps.
+
+        Raises PlanConflictError when the id exists with a different plan hash.
+        """
+        existing = self._conn.execute(
+            "SELECT plan_hash FROM plans WHERE id = ?", (plan.id,)
+        ).fetchone()
+        if existing is not None:
+            if existing["plan_hash"] != plan.plan_hash:
+                raise PlanConflictError(
+                    f"Plan {plan.id} is already stored with different contents. Rebuild the plan."
+                )
+            with self._conn:
+                self._conn.execute(
+                    """
+                    UPDATE plans
+                    SET created_at = ?, expires_at = ?, status = ?,
+                        simulation_status = ?, simulation_summary = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        plan.created_at,
+                        plan.expires_at,
+                        plan.status.value,
+                        plan.simulation_status,
+                        plan.simulation_summary,
+                        plan.id,
+                    ),
+                )
+                self._conn.execute(
+                    """
+                    INSERT INTO audit_events (created_at, event_type, subject_id, detail)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (plan.created_at, "PLAN_REFRESHED", plan.id, f"expires={plan.expires_at}"),
+                )
+            return
         with self._conn:
             self._conn.execute(
                 """
@@ -439,6 +565,119 @@ class Storage:
                 ),
             )
 
+    def get_plan(self, plan_id: str) -> Plan | None:
+        """Load a stored plan with its items in their original order."""
+        row = self._conn.execute("SELECT * FROM plans WHERE id = ?", (plan_id,)).fetchone()
+        if row is None:
+            return None
+        item_rows = self._conn.execute(
+            "SELECT * FROM plan_items WHERE plan_id = ? ORDER BY rowid", (plan_id,)
+        ).fetchall()
+        items = tuple(
+            PlanItem(
+                id=r["id"],
+                plan_id=r["plan_id"],
+                package_identity=r["package_identity"],
+                package_name=r["package_name"],
+                installed_version=r["installed_version"],
+                proposed_version=r["proposed_version"],
+                finding_ids=tuple(json.loads(r["finding_ids_json"])),
+                vuln_ids=tuple(json.loads(r["vuln_ids_json"])),
+                highest_severity=Severity(r["highest_severity"]),
+                eligibility=Eligibility(r["eligibility"]),
+                reason=r["reason"],
+                evidence=r["evidence"],
+                impact=r["impact"],
+                action=r["action"],
+            )
+            for r in item_rows
+        )
+        return Plan(
+            id=row["id"],
+            baseline_scan_id=row["baseline_scan_id"],
+            created_at=row["created_at"],
+            expires_at=row["expires_at"],
+            policy_version=row["policy_version"],
+            inventory_digest=row["inventory_digest"],
+            simulation_digest=row["simulation_digest"],
+            plan_hash=row["plan_hash"],
+            status=PlanStatus(row["status"]),
+            items=items,
+            simulation_status=row["simulation_status"],
+            simulation_summary=row["simulation_summary"],
+            is_synthetic=bool(row["is_synthetic"]),
+        )
+
+    def get_latest_approval(self, plan_id: str) -> Approval | None:
+        row = self._conn.execute(
+            "SELECT * FROM plan_approvals WHERE plan_id = ? ORDER BY id DESC LIMIT 1",
+            (plan_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return Approval(
+            plan_id=row["plan_id"],
+            plan_hash=row["plan_hash"],
+            approved_at=row["approved_at"],
+            operator_local_identifier=row["operator_local_identifier"],
+            decision=row["decision"],
+        )
+
+    def has_remediation_actions(self, plan_id: str) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM remediation_actions WHERE plan_id = ? LIMIT 1", (plan_id,)
+        ).fetchone()
+        return row is not None
+
+    def list_prunable_raw_reports(self, older_than_iso: str) -> list[tuple[str, int, str]]:
+        """Return (digest, size_bytes, imported_at) of unpruned raw reports older than the cutoff."""
+        rows = self._conn.execute(
+            """
+            SELECT digest, size_bytes, imported_at FROM raw_reports
+            WHERE pruned_at = '' AND imported_at < ?
+            ORDER BY imported_at
+            """,
+            (older_than_iso,),
+        ).fetchall()
+        return [(r["digest"], int(r["size_bytes"]), r["imported_at"]) for r in rows]
+
+    def prune_raw_reports(self, digests: Iterable[str], *, now_iso: str) -> int:
+        """Drop stored raw report bytes. Scan metadata, findings, digests and audit stay intact."""
+        count = 0
+        with self._conn:
+            for digest in digests:
+                cur = self._conn.execute(
+                    "UPDATE raw_reports SET content = X'', pruned_at = ? WHERE digest = ? AND pruned_at = ''",
+                    (now_iso, digest),
+                )
+                if cur.rowcount:
+                    count += 1
+                    self._conn.execute(
+                        """
+                        INSERT INTO audit_events (created_at, event_type, subject_id, detail)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (now_iso, "RAW_REPORT_PRUNED", digest, "raw bytes removed; digest kept"),
+                    )
+        return count
+
+    def claim_execution(self, plan: Plan, approval: Approval, started_at: str) -> None:
+        """Commit intent once, even if a worker crashes before recording its first action."""
+        with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            if self.get_latest_approval(plan.id) != approval or self.get_plan(plan.id) != plan:
+                raise PlanConflictError("Plan or decision changed during revalidation.")
+            prior = self._conn.execute(
+                "SELECT 1 FROM audit_events WHERE subject_id = ? AND event_type = 'PLAN_EXECUTION_STARTED'",
+                (plan.id,),
+            ).fetchone()
+            if prior or self.has_remediation_actions(plan.id):
+                raise PlanConflictError("Execution already started. Check package state and rescan.")
+            self._conn.execute(
+                "INSERT INTO audit_events (created_at, event_type, subject_id, detail) VALUES (?, ?, ?, ?)",
+                (started_at, "PLAN_EXECUTION_STARTED", plan.id, f"hash={plan.plan_hash}"),
+            )
+
     def record_audit(self, created_at: str, event_type: str, subject_id: str, detail: str) -> None:
         with self._conn:
             self._conn.execute(
@@ -482,7 +721,7 @@ class Storage:
         with self._conn:
             self._conn.execute(
                 """
-                INSERT OR REPLACE INTO remediation_actions (
+                INSERT INTO remediation_actions (
                     id, plan_id, plan_item_id, package_name, started_at, finished_at,
                     exit_status, result, before_version, after_version, notes
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -624,4 +863,11 @@ class Storage:
         )
 
 
-__all__ = ["SCHEMA_VERSION", "Storage", "default_data_dir", "default_db_path"]
+__all__ = [
+    "APPEND_ONLY_TABLES",
+    "SCHEMA_VERSION",
+    "PlanConflictError",
+    "Storage",
+    "default_data_dir",
+    "default_db_path",
+]

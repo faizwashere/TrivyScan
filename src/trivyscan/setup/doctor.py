@@ -169,7 +169,7 @@ def run_doctor(
             TrivyStatusKind.INCOMPATIBLE: status.message,
             TrivyStatusKind.ERROR: status.message,
         }[status.kind]
-        guidance += " Report review, comparison and export are available. APT actions require Ubuntu or Debian."
+        guidance += " Offline report review, comparison and export are available. Live scans require Linux. APT actions require Ubuntu or Debian."
     elif status.kind == TrivyStatusKind.INSTALLED:
         guidance = (
             "Ready for read-only local Trivy scan, report import, and APT dry-run planning. "

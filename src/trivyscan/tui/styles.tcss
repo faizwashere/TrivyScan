@@ -315,7 +315,7 @@ ModalScreen {
     border: tall #eceff4;
 }
 
-#import-path-input {
+#import-path-input, #approval-code-input {
     width: 100%;
     margin-bottom: 1;
 }
@@ -516,4 +516,9 @@ ModalScreen {
 #task-loading-detail {
     height: 2;
     width: 100%;
+}
+
+#approval-error {
+    height: auto;
+    color: #ff6b6b;
 }

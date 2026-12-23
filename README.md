@@ -8,78 +8,29 @@ TrivyScan is a terminal app for reviewing Trivy reports on Windows and Linux. Ub
 - **Conservative remediation planning:** Verifies local `dpkg-query` ownership, native Debian Policy §5.6.12 version comparison, `apt-cache policy` repository origin, protected-package rules, and unprivileged `apt-get -s --only-upgrade` dry-run simulation before permitting plan approval.
 - **Package changes:** The TUI and `trivyscan fix --interactive` can upgrade system packages via sudo after approval. For simulation only, use `trivyscan fix --dry-run` without `--interactive`.
 
-## Releases & Direct Downloads
+## Install on Windows for offline review
 
-Prebuilt installers and packages are available on [**GitHub Releases**](https://github.com/faizwashere/TrivyScan/releases/latest):
+Windows supports existing JSON reports, comparison, history, export and demo. The Plan tab is read-only. Live scanning requires Linux. APT simulation and upgrades require Ubuntu or Debian.
 
-| Platform | Asset | Usage |
-|---|---|---|
-| **Windows 10 / 11 (x64)** | `trivyscan-windows-setup.cmd` / `install-windows.ps1` | Double-click `trivyscan-windows-setup.cmd` (or run `install-windows.ps1` in PowerShell). Automatically installs `uv` if needed, downloads & SHA-256-verifies official `trivy.exe` if missing, installs `trivyscan`, and configures your user `PATH`. |
-| **Ubuntu 24.04 LTS (`.deb`)** | `trivyscan_0.1.3-1_all.deb` | Direct Debian package (`sudo apt install ./trivyscan_0.1.3-1_all.deb`), or use the signed APT repository below for automatic updates and one-transaction Trivy setup. |
-| **All platforms** | `SHA256SUMS` | SHA-256 digests for every release asset. |
-
-## Install on Windows 10 and 11
-
-No WSL, pre-installed Python, or administrator privileges are required. If [uv](https://docs.astral.sh/uv/) is not installed yet, the installer automatically installs it via `winget` (`winget install --id astral-sh.uv -e`) and sets up an isolated Python 3.11+ runtime.
-
-### Automatic install from GitHub (sets PATH and installs Trivy if missing)
-
-Download and run `trivyscan-windows-setup.cmd` from [GitHub Releases](https://github.com/faizwashere/TrivyScan/releases/latest), or run the following directly in PowerShell as your normal Windows user. It downloads the [Windows installer](packaging/install-windows.ps1), verifies its SHA-256 checksum, detects Windows x64, automatically downloads and SHA-256-verifies the official Windows `trivy.exe` release if `trivy.exe` is not already on `PATH`, installs `trivyscan` into your isolated user tool environment, and configures your Windows user `PATH` (plus the current PowerShell session) so both commands work from any directory.
+With `uv.exe` already on PATH, run the installer from a trusted checkout as a normal user. It prints the full launch path. It leaves Trivy and PATH alone. The installer uses local TrivyScan source, although uv may download Python and dependencies.
 
 ```powershell
-$ErrorActionPreference = 'Stop'
-$setup = Join-Path ([IO.Path]::GetTempPath()) "install-windows-$([guid]::NewGuid().ToString('N')).ps1"
-try {
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/faizwashere/TrivyScan/main/packaging/install-windows.ps1' -OutFile $setup
-    if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() -cne '4d7ec359b2574cfeb9f8d799aaa252ebd2dcbd88e6183756ae634db6fa9e77e2') {
-        throw 'Installer SHA-256 checksum mismatch.'
-    }
-    Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
-    & $setup
-} finally {
-    Remove-Item -LiteralPath $setup -Force -ErrorAction SilentlyContinue
-}
+.\packaging\install-windows.ps1 -Checkout .
 ```
 
-If you already cloned or extracted this repository, you can also run the installer directly from the checkout:
+For a local release wheel, obtain the expected SHA-256 separately from a trusted release manifest. Substitute the actual path and digest below. The installer rejects a missing or mismatched digest.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\packaging\install-windows.ps1
+.\packaging\install-windows.ps1 -Artifact .\trivyscan-0.1.4-py3-none-any.whl -ExpectedSha256 '<64 hex characters>'
 ```
 
-Optional installer flags:
-- `-TrivyExe "C:\path\to\trivy.exe"` — Copy an already-downloaded official `trivy.exe` into your user tool directory instead of downloading it.
-- `-SkipTrivy` — Install `trivyscan` and configure `PATH` without installing Trivy (for offline report import and demo mode).
-
-Existing `trivy.exe` installations on `PATH` are left untouched, and future Trivy updates remain user-managed. Verify and launch from any directory:
-
-```powershell
-trivy --version
-trivyscan doctor
-trivyscan
-```
-
-### Windows alternative without uv
-
-For a private installation without changing PATH, run the following from the folder containing `pyproject.toml`. No WSL or administrator privileges are needed.
-
-```powershell
-py -3 -m venv "$env:LOCALAPPDATA\TrivyScan\venv"
-$scripts = "$env:LOCALAPPDATA\TrivyScan\venv\Scripts"
-& "$scripts\python.exe" -m pip install .
-& "$scripts\trivyscan.exe" doctor
-& "$scripts\trivyscan.exe" demo
-```
-
-To open TrivyScan again, run `& "$env:LOCALAPPDATA\TrivyScan\venv\Scripts\trivyscan.exe"`. The **Import** action accepts existing Trivy JSON reports. You can review findings, compare reports, browse history and export results. The Windows Plan tab is read-only. APT simulation and package upgrades require Ubuntu or Debian.
-
-The doctor command checks an existing `trivy.exe` on your Windows PATH. Import and demo also work without it. Native testing covered Windows 11 x64, Trivy version detection and report workflows. Live Windows scans are unverified.
+Use the scripts from this checkout. Older published Windows launchers may download mutable source or install additional software.
 
 New histories use `%LOCALAPPDATA%\TrivyScan\trivyscan.db`. TrivyScan continues using an existing `%USERPROFILE%\.local\share\trivyscan\trivyscan.db`. An explicit `--db` or `XDG_DATA_HOME` takes precedence.
 
 ## Install on Ubuntu 24.04 LTS
 
-The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/main/apt) publishes **trivyscan 0.1.3-1** for Ubuntu 24.04 (Noble). You can also download `trivyscan_0.1.3-1_all.deb` directly from [GitHub Releases](https://github.com/faizwashere/TrivyScan/releases/latest) and install it with `sudo apt install ./trivyscan_0.1.3-1_all.deb`. Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
+The [project APT repository](https://github.com/faizwashere/TrivyScan/tree/main/apt) publishes **trivyscan 0.1.4-1** for Ubuntu 24.04 (Noble). You can also download `trivyscan_0.1.4-1_all.deb` directly from [GitHub Releases](https://github.com/faizwashere/TrivyScan/releases/latest) and install it with `sudo apt install ./trivyscan_0.1.4-1_all.deb`. Tested in a clean amd64 Ubuntu container on WSL 2. Native Ubuntu testing is pending.
 
 The package includes private Python libraries under `/usr/lib/trivyscan`. It leaves system Python libraries and existing Trivy installations alone. If you used the earlier pipx instructions, run `pipx uninstall trivyscan` first so the old command does not shadow `/usr/bin/trivyscan`.
 
@@ -145,7 +96,7 @@ sudo apt install trivyscan
 trivyscan --version
 ```
 
-The CLI reports the application version (`0.1.3`). Use `apt policy trivyscan` to see the Debian revision and package source.
+The CLI reports the application version (`0.1.4`). Use `apt policy trivyscan` to see the Debian revision and package source.
 
 ## First run
 
@@ -187,6 +138,10 @@ TrivyScan accepts up to 256 MiB of locally generated JSON and 50 MiB for manuall
 - `trivyscan history` — List stored reports and status (`COMPLETE`, `PARTIAL`, `ERROR`, `DEMO`).
 - `trivyscan report --format json|csv --output <file>` — Export sanitized local JSON or formula-safe CSV.
 
+## Local retention
+
+Raw JSON can contain sensitive paths. Reports stay in the local SQLite database until you remove them. Preview raw reports older than 30 days with `trivyscan prune --older-than-days 30`. Add `--apply` to clear their stored bytes. The age is measured from the first stored copy of each digest. Normalized findings, hashes, plans, approvals and action history remain. SQLite may reuse the freed space internally. This operation does not securely erase backups or guarantee a smaller database file.
+
 ## Select fixes in Plan
 
 Open **Plan** with **3** and press **D** for a dry-run. Press **Enter** on a row to see why it is available or blocked. A single eligible upgrade starts selected.
@@ -195,11 +150,13 @@ Open **Plan** with **3** and press **D** for a dry-run. Press **Enter** on a row
 - **Ctrl+A** selects or clears all eligible fixes in the current plan. Protected packages and dependencies outside the eligible set require manual review.
 - **A** rechecks the selected versions together and opens the approval dialog. Review the package list before approving. Related upgrades run in one APT transaction.
 
+For an attended CLI review, use `trivyscan fix --interactive --scan <id>`. In either interface, check the versions and type the first 12 characters of the displayed plan hash. The executor reloads the saved plan and checks its full hash, the latest decision, inventory and simulation. Approval expires after 15 minutes or at plan expiry, whichever comes first. After an interrupted execution, inspect package state and rescan. SQLite guards against accidental changes to audit rows. Anyone with direct write access to the database file can still tamper with it.
+
 “Awaiting vendor fix” means the report lists no fixed version. Check the vendor advisory for current availability. Use **Compare** with a comparable follow-up report to verify remediation.
 
 ## Update or remove
 
-On Ubuntu, run `sudo apt update` and then `sudo apt install --only-upgrade trivyscan` to update TrivyScan. On Windows, rerun the Windows installer above to update TrivyScan, or run `uv tool uninstall trivyscan` to remove it.
+On Ubuntu, run `sudo apt update` and then `sudo apt install --only-upgrade trivyscan` (or `sudo apt upgrade`) to update TrivyScan. On Windows, rerun the Windows installer above to update TrivyScan, or run `uv tool uninstall trivyscan` to remove it.
 
 To uninstall the Ubuntu package and stop receiving repository updates, run the commands below. Your local report history remains in place.
 
@@ -216,6 +173,8 @@ From a source checkout with Python 3.11 or later and venv support, run the tests
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -m ruff check src tests packaging
+.venv/bin/python -m mypy src
 .venv/bin/python -m pytest -q
 ```
 

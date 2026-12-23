@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from trivyscan.inventory import (
-    AptSimulationResult,
     DistroInfo,
     InventoryAdapter,
     compare_debian_versions,
@@ -26,7 +25,6 @@ from trivyscan.planner import (
     validate_plan_for_approval,
 )
 from trivyscan.scanner import (
-    ImportErrorDetail,
     LocalScanRequest,
     ScanBlockedError,
     ScanExecutionError,
@@ -320,7 +318,8 @@ def test_plan_simulation_and_approval_safeguards() -> None:
 # ---- 5. Local Trivy Scan Adapter: Failures, Malformed Output, Permission Partial, & No-Trivy-Upgrade ----
 
 
-def test_local_scan_blocks_missing_incompatible_and_bad_targets(tmp_path: Path) -> None:
+def test_local_scan_blocks_missing_incompatible_and_bad_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Linux")
     missing = TrivyStatus(kind=TrivyStatusKind.MISSING)
     with pytest.raises(ScanBlockedError):
         prepare_local_scan(tmp_path, mode="filesystem", trivy_status=missing)

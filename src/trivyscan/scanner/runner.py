@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+import platform
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -174,6 +175,8 @@ def prepare_local_scan(
     trivy_status: TrivyStatus | None = None,
 ) -> LocalScanRequest:
     """Build a validated, read-only local scan request using the existing upstream Trivy."""
+    if platform.system() != "Linux":
+        raise ScanBlockedError("Live scans require Linux. Use trivyscan import for offline report review.")
     status = trivy_status if trivy_status is not None else detect_trivy()
     if status.kind == TrivyStatusKind.MISSING:
         raise ScanBlockedError(
@@ -284,9 +287,9 @@ async def _default_async_runner(
         cancel_task = asyncio.create_task(cancel_event.wait())
 
     try:
-        watch_set: set[asyncio.Task[object]] = {wait_task}  # type: ignore[assignment]
+        watch_set: set[asyncio.Task[object]] = {wait_task}
         if cancel_task is not None:
-            watch_set.add(cancel_task)  # type: ignore[arg-type]
+            watch_set.add(cancel_task)
 
         done, _ = await asyncio.wait(
             watch_set,

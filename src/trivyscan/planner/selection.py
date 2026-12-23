@@ -79,7 +79,7 @@ class FixSelection:
         if package not in self.requires:
             return
         if package in self.selected:
-            reverse = {name: set() for name in self.requires}
+            reverse: dict[str, set[str]] = {name: set() for name in self.requires}
             for name, deps in self.requires.items():
                 for dep in deps:
                     reverse[dep].add(name)

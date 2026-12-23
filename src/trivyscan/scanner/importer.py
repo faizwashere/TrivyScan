@@ -151,8 +151,12 @@ def import_trivy_bytes(
 
     artifact_name = sanitize_text(payload.get("ArtifactName"), max_length=256)
     artifact_type = sanitize_text(payload.get("ArtifactType"), max_length=64)
-    metadata = payload.get("Metadata") if isinstance(payload.get("Metadata"), dict) else {}
-    os_meta = metadata.get("OS") if isinstance(metadata.get("OS"), dict) else {}
+    metadata = payload.get("Metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+    os_meta = metadata.get("OS")
+    if not isinstance(os_meta, dict):
+        os_meta = {}
     os_family = sanitize_text(os_meta.get("Family"), max_length=64)
     os_name = sanitize_text(os_meta.get("Name"), max_length=64)
 

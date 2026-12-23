@@ -57,3 +57,16 @@ def test_cli_timer_refreshes_without_new_log_lines(tmp_path: Path, monkeypatch: 
     assert labels[0].startswith("Elapsed 1s | Est. left: unknown")
     assert labels[1].startswith("Elapsed 60s | Est. left: unknown")
     assert not db.exists()
+
+
+@pytest.mark.parametrize("args", [["scan", "--confirm-scope"], ["plan", "--simulate"], ["fix", "--interactive"]])
+def test_windows_report_only(args, monkeypatch, tmp_path):
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    db = tmp_path / "unused.db"
+    result = CliRunner().invoke(app, [*args, "--db", str(db)])
+    assert result.exit_code == 3, result.exception
+    assert not db.exists()
+
+
+def test_dry_run_never_combines_with_execution():
+    assert CliRunner().invoke(app, ["fix", "--dry-run", "--interactive"]).exit_code == 2

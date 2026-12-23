@@ -834,7 +834,15 @@ def validate_plan_for_approval(
         )
 
     now_str = now_iso or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    if now_str >= plan.expires_at:
+    try:
+        now = datetime.strptime(now_str, "%Y-%m-%dT%H:%M:%SZ")
+        created = datetime.strptime(plan.created_at, "%Y-%m-%dT%H:%M:%SZ")
+        expires = datetime.strptime(plan.expires_at, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return PlanApprovalCheck(False, PlanStatus.BLOCKED, ("Invalid plan or clock timestamp.",))
+    if now < created:
+        return PlanApprovalCheck(False, PlanStatus.BLOCKED, ("Plan creation time is in the future.",))
+    if now >= expires:
         return PlanApprovalCheck(
             allowed=False,
             status=PlanStatus.EXPIRED,

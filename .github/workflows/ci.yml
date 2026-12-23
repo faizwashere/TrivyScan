@@ -1,0 +1,50 @@
+name: CI
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        python: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m ruff check src tests packaging
+      - run: python -m mypy src
+      - run: python -m pytest -q
+
+  ubuntu-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build with verified wheels
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m pip download --only-binary=:all: --platform any --require-hashes -r packaging/ubuntu-runtime.txt --dest dist/wheels
+          python packaging/build_ubuntu.py dist/wheels
+      - name: Install and import a synthetic report in disposable Noble
+        run: |
+          docker run --rm -v "$PWD/dist:/packages:ro" -v "$PWD/fixtures:/fixtures:ro" ubuntu:24.04 bash -euc '
+            apt-get update
+            apt-get install -y --no-install-recommends /packages/trivyscan_*_all.deb
+            trivyscan --version
+            runuser -u nobody -- trivyscan import /fixtures/before.synthetic.json --db /tmp/check.db
+            runuser -u nobody -- trivyscan history --db /tmp/check.db
+          '

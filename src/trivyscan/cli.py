@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -16,7 +18,14 @@ from rich.table import Table
 from trivyscan import __version__
 from trivyscan.compare import compare_scans
 from trivyscan.demo import load_demo_dataset
-from trivyscan.executor import ExecutionBlockedError, execute_approved_plan
+from trivyscan.executor import (
+    APPROVAL_TTL_MINUTES,
+    ExecutionBlockedError,
+    confirmation_code,
+    execute_approved_plan,
+    record_plan_approval,
+    record_plan_decision,
+)
 from trivyscan.export import export_comparison_csv, export_comparison_json, export_findings_json
 from trivyscan.inventory import InventoryAdapter
 from trivyscan.models import Eligibility, ScanStatus, Severity, TrivyStatusKind
@@ -33,6 +42,7 @@ from trivyscan.scanner import (
 )
 from trivyscan.setup import UPSTREAM_INSTALL_GUIDE, run_doctor
 from trivyscan.storage import Storage, default_db_path
+from trivyscan.storage.db import PlanConflictError
 from trivyscan.tui import TrivyScanApp
 
 app = typer.Typer(
@@ -292,6 +302,9 @@ def plan(
 ) -> None:
     """Generate a read-only conservative remediation plan (with optional APT dry-run)."""
     inv = InventoryAdapter()
+    if inv.distro.system == "Windows" and simulate:
+        console.print("APT simulation requires Ubuntu or Debian.")
+        raise typer.Exit(3)
     with _open_storage(db) as storage:
         runs = storage.list_scans()
         target_id = scan_id or (runs[0].id if runs else None)
@@ -308,8 +321,8 @@ def plan(
         if simulate and not run.is_synthetic:
             try:
                 storage.save_plan(p)
-            except Exception:
-                pass
+            except (PlanConflictError, sqlite3.Error) as exc:
+                console.print(f"[yellow]Plan not saved to history:[/yellow] {exc}")
 
     console.print(
         f"Plan [bold]{p.id}[/bold] | status={p.status.value} | sim={p.simulation_status} | hash={p.plan_hash[:24]}…"
@@ -330,6 +343,9 @@ def fix(
     db: Optional[Path] = typer.Option(None, "--db", help="Path to local SQLite database."),
 ) -> None:
     """Run APT dry-run (`--dry-run`) or attended exact-plan upgrade (`--interactive`)."""
+    if dry_run and interactive:
+        console.print("Choose either --dry-run or --interactive.")
+        raise typer.Exit(2)
     if not dry_run and not interactive:
         console.print(
             "[yellow]Specify either `--dry-run` (read-only simulation) or `--interactive` (attended plan review).[/yellow] "
@@ -338,6 +354,9 @@ def fix(
         raise typer.Exit(2)
 
     inv = InventoryAdapter()
+    if inv.distro.system == "Windows":
+        console.print("APT actions require Ubuntu or Debian.")
+        raise typer.Exit(3)
     with _open_storage(db) as storage:
         runs = storage.list_scans()
         target_id = scan_id or (runs[0].id if runs else None)
@@ -354,12 +373,12 @@ def fix(
 
         console.print(f"Plan [bold]{p.id}[/bold] | status={p.status.value} | hash={p.plan_hash}")
         console.print(f"Expires:    {p.expires_at}")
-        console.print(f"Simulation: {p.simulation_status} — {p.simulation_summary}")
+        console.print(Text(f"Simulation: {p.simulation_status} — {p.simulation_summary}"))
         for item in p.items:
-            console.print(
+            console.print(Text(
                 f"  - {item.package_name}: {item.installed_version} -> {item.proposed_version} "
                 f"[{item.eligibility.value}] ({item.reason})"
-            )
+            ))
 
         if dry_run and not interactive:
             return
@@ -370,21 +389,29 @@ def fix(
             raise typer.Exit(3)
 
         eligible_cnt = sum(1 for i in p.items if i.eligibility == Eligibility.ELIGIBLE)
+        code = confirmation_code(p)
         console.print(
             f"\n[bold]Attended Approval Required[/bold]: {eligible_cnt} eligible package(s) will be upgraded via sudo apt-get."
         )
-        typed_id = typer.prompt(f"Type exact plan ID '{p.id}' to approve (or anything else to cancel)", default="")
-        if typed_id.strip() != p.id:
+        console.print(f"Full plan hash: {p.plan_hash}")
+        console.print(
+            f"The approval is bound to this hash and expires after {APPROVAL_TTL_MINUTES} minutes."
+        )
+        typed = typer.prompt(
+            f"Type the first {len(code)} characters of the plan hash to approve (anything else cancels)",
+            default="",
+        )
+        if typed.strip().lower() != code.lower():
+            try:
+                record_plan_decision(p, storage=storage, decision="CANCELLED")
+            except sqlite3.Error as exc:
+                console.print(Text(f"Could not record cancellation: {exc}"))
             console.print("Approval cancelled. Zero packages changed.")
             raise typer.Exit(3)
 
         try:
-            rep = execute_approved_plan(
-                p,
-                approval_hash_confirmed=p.plan_hash,
-                inventory=inv,
-                storage=storage,
-            )
+            record_plan_approval(p, storage=storage, typed_confirmation=typed)
+            rep = execute_approved_plan(p.id, inventory=inv, storage=storage)
         except ExecutionBlockedError as exc:
             console.print(f"[red]Execution blocked:[/red] {exc}")
             raise typer.Exit(3)
@@ -392,6 +419,29 @@ def fix(
         console.print(rep.summary)
         if rep.failed_count > 0 or rep.halted_early:
             raise typer.Exit(5)
+
+
+@app.command()
+def prune(
+    older_than_days: int = typer.Option(..., "--older-than-days", min=1, max=365000, help="Raw reports imported before this many days ago."),
+    apply: bool = typer.Option(False, "--apply", help="Remove the raw report bytes. Without it, only list them."),
+    db: Optional[Path] = typer.Option(None, "--db", help="Path to local SQLite database."),
+) -> None:
+    """Free space by dropping old raw report bytes. Findings, digests, plans and audit records are kept."""
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=older_than_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with _open_storage(db) as storage:
+        candidates = storage.list_prunable_raw_reports(cutoff)
+        total = sum(size for _, size, _ in candidates)
+        for digest, size, imported_at in candidates:
+            console.print(f"  {digest[:16]}…  {size:,} bytes  imported {imported_at}")
+        if not apply:
+            console.print(f"{len(candidates)} raw report(s), {total:,} bytes. Re-run with --apply to remove them.")
+            return
+        removed = storage.prune_raw_reports(
+            [d for d, _, _ in candidates], now_iso=now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+    console.print(f"Removed raw bytes of {removed} report(s), {total:,} bytes. Findings and audit history kept.")
 
 
 @app.command()
